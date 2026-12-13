@@ -1034,14 +1034,14 @@ function drawSpread3Modifiers(lCtx, rCtx, lang, hovered, hotspots) {
   // --- LEFT PAGE (p. 7): Modifiers 1–7 + Escalating Chance Rule ---
   drawHeading(lCtx, en ? "14 Modifiers" : "Модификаторы", 244, 134, 48, "left");
   lCtx.save();
-  lCtx.font = 'italic 23px Georgia, "Times New Roman", serif';
+  lCtx.font = 'italic 22px Georgia, "Times New Roman", serif';
   lCtx.fillStyle = "#1d5636";
   lCtx.textAlign = "left";
   lCtx.textBaseline = "middle";
   lCtx.fillText(
     en
-      ? "05 · Round chance: 0% → 20% → 40% → 60% → 80% → 100% (unique each match)"
-      : "05 · Шанс по раундам: 0% → 20% → 40% → 60% → 80% → 100% (не повторяются)",
+      ? "05 · Round chance: 0% → 20% → 40% → 60% → 80% → 100%"
+      : "05 · Шанс по раундам: 0% → 20% → 40% → 60% → 80% → 100%",
     110,
     206
   );
@@ -1119,20 +1119,19 @@ function drawSpread3Modifiers(lCtx, rCtx, lang, hovered, hotspots) {
     ry = drawModifierCard(rCtx, { ...m, x: 156, y: ry, w: 756 });
   }
 
-  // Subtle host customization note right above Next button
-  rCtx.save();
-  rCtx.font = 'italic 22px Georgia, "Times New Roman", serif';
-  rCtx.fillStyle = "#1a5233";
-  rCtx.textAlign = "left";
-  rCtx.textBaseline = "middle";
-  rCtx.fillText(
+  // Subtle host customization note right above Next button (cleanly wrapped!)
+  drawParagraph(
+    rCtx,
     en
-      ? "⚙ Tip: In the Multiplayer Lobby, the host can toggle & set custom weights for every modifier!"
-      : "⚙ Совет: в лобби хост может включать/отключать модификаторы и задавать им веса!",
+      ? "⚙ In the Multiplayer Lobby, the host can toggle each modifier on/off and customize its weight (chance)."
+      : "⚙ В лобби хост может включать/отключать каждый модификатор и задавать ему свой шанс выпадения.",
     156,
-    1306
+    1252,
+    756,
+    22,
+    30,
+    "#1a5233"
   );
-  rCtx.restore();
 
   const nextRect = { x: 526, y: 1338, w: 386, h: 78 };
   drawNavPill(rCtx, {
