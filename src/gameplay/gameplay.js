@@ -4,7 +4,7 @@ import { ClassroomEngine } from "./classroom-engine.js";
 import { QUIZ_OPTION_UV } from "./classroom-textures.js";
 import { renderChalkResultsChart } from "./chalk-chart.js";
 import { createBookReaderController } from "./book-reader.js";
-import { TOTAL_ROUNDS, getModifierById } from "./modifiers.js";
+import { TOTAL_ROUNDS, getModifierById, deduplicateRoundModifiers } from "./modifiers.js";
 import {
   fetchBookContent,
   getCachedOrDefaultBook,
@@ -1222,10 +1222,14 @@ export function createGameplayController({
 
     const effectiveBookId = gameConfig?.bookId || bookId || "chemistry";
     currentBook = getCachedOrDefaultBook(effectiveBookId);
-    matchSchedule =
+    const rawSchedule =
       gameConfig && Array.isArray(gameConfig.rounds) && gameConfig.rounds.length > 0
         ? gameConfig
         : buildMatchSchedule(currentBook, TOTAL_ROUNDS);
+    matchSchedule = {
+      ...rawSchedule,
+      rounds: deduplicateRoundModifiers(rawSchedule.rounds),
+    };
 
     onResetQuiz?.();
 

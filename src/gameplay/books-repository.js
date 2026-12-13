@@ -1,7 +1,13 @@
 import { ref, get, set } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 import { db } from "../multiplayer/firebase-client.js";
 import { CHEMISTRY_FACTS } from "./chemistry-facts.js";
-import { TOTAL_ROUNDS, rollModifierForRound, getModifierById } from "./modifiers.js";
+import {
+  TOTAL_ROUNDS,
+  MODIFIER_CHANCE_BY_ROUND,
+  MODIFIER_LIST,
+  getModifierById,
+  deduplicateRoundModifiers,
+} from "./modifiers.js";
 
 // Обновлённая скорость чтения: 250 слов в минуту!
 export const READING_SPEED_WPM = 250;
@@ -127,20 +133,24 @@ function shuffleIndices(n) {
  *  - 7 уникальных случайных фактов (один и тот же факт второй раз за игру не выпадет!)
  *  - В каждом раунде 3 вопроса (включая «вопрос-ловушку» на точные цифры и детали!)
  *  - Модификаторы выпадают по точным шансам: 0%, 20%, 40%, 60%, 80%, 100%, 100%
+ *  - Одинаковые модификаторы за игру никогда не повторяются (колода без возвращения)
  */
 export function buildMatchSchedule(book, totalRounds = TOTAL_ROUNDS) {
   const facts = book?.facts?.length ? book.facts : DEFAULT_BOOKS.chemistry.facts;
   const count = Math.min(totalRounds, facts.length);
   const shuffledFactIds = shuffleIndices(facts.length).slice(0, count);
-  const usedModifiers = [];
+
+  // Тасуем колоду из всех 14 модификаторов и тянем без возвращения — повтор за игру невозможен
+  const modifierDeck = shuffleIndices(MODIFIER_LIST.length).map((idx) => MODIFIER_LIST[idx].id);
   const rounds = [];
 
   for (let r = 0; r < count; r++) {
     const roundNumber = r + 1;
     const factIndex = shuffledFactIds[r];
     const fact = facts[factIndex];
-    const modifierId = rollModifierForRound(roundNumber, usedModifiers);
-    if (modifierId) usedModifiers.push(modifierId);
+    const modChance = MODIFIER_CHANCE_BY_ROUND[roundNumber] ?? 1.0;
+    const shouldHaveModifier = modChance > 0 && Math.random() < modChance && modifierDeck.length > 0;
+    const modifierId = shouldHaveModifier ? modifierDeck.pop() : null;
 
     // Выбираем 3 вопроса для раунда, гарантированно включая «вопрос-ловушку» (если есть)
     const qs = fact.questions || [];
@@ -172,7 +182,7 @@ export function buildMatchSchedule(book, totalRounds = TOTAL_ROUNDS) {
     bookId: book?.id || "chemistry",
     totalRounds: count,
     countdownSec: 3,
-    rounds,
+    rounds: deduplicateRoundModifiers(rounds),
   };
 }
 

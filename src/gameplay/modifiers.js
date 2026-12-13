@@ -97,16 +97,37 @@ export function getModifierById(id) {
 
 /**
  * Выбирает случайный модификатор для указанного номера раунда (1..7)
- * с учётом точных шансов (0%, 20%, 40%, 60%, 80%, 100%, 100%) и без повтора подряд.
+ * с учётом точных шансов (0%, 20%, 40%, 60%, 80%, 100%, 100%).
+ * Гарантирует, что один и тот же модификатор не выпадет повторно за игру:
+ * если все уникальные модификаторы уже использованы, возвращает null.
  */
 export function rollModifierForRound(roundNumber, usedModifierIds = []) {
   const chance = MODIFIER_CHANCE_BY_ROUND[roundNumber] ?? 1.0;
   if (chance <= 0 || Math.random() >= chance) return null;
 
-  const unused = MODIFIER_LIST.filter((m) => !usedModifierIds.includes(m.id));
-  const pool = unused.length > 0 ? unused : MODIFIER_LIST;
-  const pick = pool[Math.floor(Math.random() * pool.length)];
+  const usedSet = usedModifierIds instanceof Set ? usedModifierIds : new Set(usedModifierIds);
+  const unused = MODIFIER_LIST.filter((m) => !usedSet.has(m.id));
+  if (unused.length === 0) return null;
+
+  const pick = unused[Math.floor(Math.random() * unused.length)];
   return pick ? pick.id : null;
+}
+
+/**
+ * Детерминированно гарантирует, что в расписании раундов нет повторяющихся модификаторов.
+ */
+export function deduplicateRoundModifiers(rounds) {
+  if (!Array.isArray(rounds)) return [];
+  const seen = new Set();
+  return rounds.map((round) => {
+    if (!round || typeof round !== "object") return round;
+    const modId = round.modifierId && MODIFIERS[round.modifierId] ? round.modifierId : null;
+    if (!modId || seen.has(modId)) {
+      return { ...round, modifierId: null };
+    }
+    seen.add(modId);
+    return { ...round, modifierId: modId };
+  });
 }
 
 /**
