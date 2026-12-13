@@ -889,10 +889,10 @@ export class ClassroomEngine {
     const torsoB = new ClassroomMeshBuilder();
     torsoB.addBox(0, 0.78, 0.01, 0.38, 0.42, 0.22, 0.96);
     torsoB.addBox(0, 0.95, 0.01, 0.44, 0.12, 0.22, 1.0);
-    torsoB.addBox(-0.22, 0.83, -0.06, 0.10, 0.10, 0.26, 0.92);
-    torsoB.addBox(0.22, 0.83, -0.06, 0.10, 0.10, 0.26, 0.92);
-    torsoB.addBox(-0.18, 0.78, -0.23, 0.10, 0.08, 0.24, 0.94);
-    torsoB.addBox(0.18, 0.78, -0.23, 0.10, 0.08, 0.24, 0.94);
+    torsoB.addBox(-0.22, 0.85, -0.06, 0.10, 0.10, 0.26, 0.92);
+    torsoB.addBox(0.22, 0.85, -0.06, 0.10, 0.10, 0.26, 0.92);
+    torsoB.addBox(-0.18, 0.82, -0.22, 0.10, 0.08, 0.24, 0.94);
+    torsoB.addBox(0.18, 0.82, -0.22, 0.10, 0.08, 0.24, 0.94);
     this.studentTorsoMesh = this._uploadMesh(torsoB);
 
     const collarB = new ClassroomMeshBuilder();
@@ -907,10 +907,10 @@ export class ClassroomEngine {
     legsB.addBox(0.10, 0.24, -0.24, 0.11, 0.46, 0.12, 0.78);
     this.studentLegsMesh = this._uploadMesh(legsB);
 
-    // Larger, clearly noticeable bright folded white paper slip for third-person real cheaters!
-    // (Baiting players do the exact same deep hunch/lean under the desk, WITHOUT this white paper slip!)
+    // Листок-шпаргалка (лежит ровно НА парте впереди-справа от учебника — виден со всех сторон и не проваливается под стол!)
+    // (При байте игрок точно так же наклоняется к этому месту, но листка на парте нет)
     const tpSlipB = new ClassroomMeshBuilder();
-    tpSlipB.addBox(0.27, 0.855, -0.17, 0.22, 0.016, 0.16, 1.0);
+    tpSlipB.addBox(0, 0, 0, 0.26, 0.012, 0.19, 1.0);
     this.tpCheatSlipMesh = this._uploadMesh(tpSlipB);
 
     // 5. Dynamic 3D Turning Page Mesh (front & back VAOs updated cleanly during page flips)
@@ -1188,8 +1188,8 @@ export class ClassroomEngine {
       const isCheating = Boolean(look.cheating) && !isLooking;
       const isBaiting = Boolean(look.baiting) && !isLooking && !isCheating;
       const isDucking = isCheating || isBaiting;
-      const targetYaw = isLooking ? clamp(Number(look.yaw) || 0, -2.5, 2.5) : isDucking ? 0.42 : 0;
-      const targetPitch = isLooking ? clamp(Number(look.pitch) || 0, -0.75, 0.55) : isDucking ? -0.92 : -0.62;
+      const targetYaw = isLooking ? clamp(Number(look.yaw) || 0, -2.5, 2.5) : isDucking ? 0.34 : 0;
+      const targetPitch = isLooking ? clamp(Number(look.pitch) || 0, -0.75, 0.55) : isDucking ? -0.96 : -0.62;
 
       let pose = this._poseCache.get(p.id);
       if (!pose) {
@@ -1210,6 +1210,8 @@ export class ClassroomEngine {
         rgb: hexToRgbLinear(p.color || "#c43e3a"),
         sweater: sweaters[seatIdx % sweaters.length],
         seatIndex: seatIdx,
+        deskX: pos.x,
+        deskZ: pos.z,
         seatX: pos.x,
         seatZ: pos.z + 0.44,
         phase: seatIdx * 1.13 + 0.4,
@@ -1315,36 +1317,43 @@ export class ClassroomEngine {
 
     const legsModel = m4Translate(sp.seatX, bob * 0.25, sp.seatZ);
 
-    // Драматический, хорошо заметный из всего класса наклон вперёд (-Z) и вбок (+X) под парту
-    // с шарниром ровно в поясе (y = 0.56), чтобы ноги оставались на стуле, а голова — ровно на шее!
-    const furtiveWobble = lean > 0.05 ? Math.sin(t * 5.2 + sp.phase) * 0.07 * lean : 0;
-    const hipY = 0.56;
+    // Заметный, но естественный наклон вперёд и чуть вправо к шпаргалке на столе (руки не проваливаются в парту!)
+    const furtiveWobble = lean > 0.05 ? Math.sin(t * 4.4 + sp.phase) * 0.045 * lean : 0;
+    const hipY = 0.58;
     const upperLeanMat = lean > 0.005
       ? m4Mul(
-          m4Translate(0.03 * lean, hipY - 0.045 * lean, -0.02 * lean),
+          m4Translate(0.015 * lean, hipY + 0.018 * lean, -0.025 * lean),
           m4Mul(
-            m4RotateZ(-0.34 * lean),
-            m4Mul(m4RotateX(-0.32 * lean), m4Translate(0, -hipY, 0))
+            m4RotateZ(-0.08 * lean),
+            m4Mul(m4RotateX(-0.24 * lean), m4Translate(0, -hipY, 0))
           )
         )
       : m4Identity();
     const bodyModel = m4Mul(m4Translate(sp.seatX, bob * 0.45, sp.seatZ), upperLeanMat);
 
-    // Точное мировое положение вершины шеи (0, 1.275, 0) после наклона торса — голова никогда не отрывается
+    // Точное мировое положение вершины шеи (0, 1.275, 0) после наклона торса — голова остаётся ровно на шее
     const ny = 1.275;
     const hx = bodyModel[4] * ny + bodyModel[12];
     const hy = bodyModel[5] * ny + bodyModel[13] + bob * 0.55;
     const hz = bodyModel[6] * ny + bodyModel[14];
 
     const headRot = m4Mul(
-      m4RotateZ(-0.18 * lean),
+      m4RotateZ(-0.06 * lean),
       m4Mul(
         m4RotateY(-(sp.pose.renderYaw + furtiveWobble)),
-        m4RotateX(sp.pose.renderPitch - 0.22 * lean)
+        m4RotateX(sp.pose.renderPitch - 0.16 * lean)
       )
     );
     const headModel = m4Mul(m4Translate(hx, hy, hz), headRot);
-    return { legsModel, bodyModel, headModel, renderCheat: rc, renderBait: rb };
+
+    // Шпаргалка лежит строго НА поверхности парты (DESK_TOP_Y + 0.007) впереди-справа от учебника,
+    // чтобы она была отлично видна и слева, и справа, и сзади и никогда не уходила под стол!
+    const slipX = (sp.deskX ?? sp.seatX) + 0.26;
+    const slipY = DESK_TOP_Y + 0.007;
+    const slipZ = (sp.deskZ ?? (sp.seatZ - 0.44)) + lerp(-0.04, -0.20, rc);
+    const slipModel = m4Mul(m4Translate(slipX, slipY, slipZ), m4RotateY(-0.24));
+
+    return { legsModel, bodyModel, headModel, slipModel, renderCheat: rc, renderBait: rb };
   }
 
   projectWorldPoint(x, y, z) {
@@ -1591,6 +1600,9 @@ export class ClassroomEngine {
     for (const st of studentTransforms) {
       this._drawMeshShadow(this.studentTorsoMesh, st.bodyModel);
       this._drawMeshShadow(this.studentLegsMesh, st.legsModel);
+      if (st.renderCheat > 0.12) {
+        this._drawMeshShadow(this.tpCheatSlipMesh, st.slipModel);
+      }
       const headMesh = this.headMeshes[st.sp.shape] || this.headMeshes.circle;
       this._drawMeshShadow(headMesh, st.headModel);
     }
@@ -1679,12 +1691,13 @@ export class ClassroomEngine {
         color: [0.14, 0.15, 0.18],
         roughness: 0.88,
       });
-      if (st.renderCheat > 0.15) {
-        // Ярко-белый листок-шпаргалка в руке списывающего (отсутствует при байте!)
-        this._drawMeshMain(this.tpCheatSlipMesh, st.bodyModel, {
-          color: [0.98, 0.96, 0.90],
-          roughness: 0.85,
-          emissive: 0.12,
+      if (st.renderCheat > 0.12) {
+        // Шпаргалка ровно на поверхности парты впереди-справа от учебника (отсутствует при байте!)
+        this._drawMeshMain(this.tpCheatSlipMesh, st.slipModel, {
+          tex: this.tex.cheatNote,
+          color: [1.0, 0.99, 0.95],
+          roughness: 0.86,
+          emissive: 0.22,
         });
       }
       this._drawMeshMain(this.headMeshes[shape] || this.headMeshes.circle, st.headModel, {
