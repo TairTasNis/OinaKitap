@@ -4,7 +4,7 @@
  * so visual elements and 3D-projected clicks never drift.
  */
 
-export const HELP_SPREAD_COUNT = 4;
+export const HELP_SPREAD_COUNT = 5;
 
 export const HELP_URLS = {
   github: "https://github.com/TairTasNis/OinaKitap",
@@ -345,30 +345,32 @@ function drawSpread0(lCtx, rCtx, lang, hovered, hotspots) {
         { id: "toc-1", num: "02", title: "Project Links: GitHub & Assets", page: "p. 3", target: 1 },
         { id: "toc-2", num: "03", title: "UI & Controls Guide", page: "p. 4", target: 1 },
         { id: "toc-3", num: "04", title: "Tutorial: Classic Mode", page: "p. 5–6", target: 2 },
-        { id: "toc-4", num: "05", title: "Tutorial: Redacted Mode", page: "p. 7–8", target: 3 },
+        { id: "toc-4", num: "05", title: "All 14 Round Modifiers", page: "p. 7–8", target: 3 },
+        { id: "toc-5", num: "06", title: "Tutorial: Redacted Mode", page: "p. 9–10", target: 4 },
       ]
     : [
         { id: "toc-0", num: "01", title: "О проекте и платформах", page: "стр. 2", target: 0 },
         { id: "toc-1", num: "02", title: "Ссылки: GitHub и Ассеты", page: "стр. 3", target: 1 },
         { id: "toc-2", num: "03", title: "Гид по интерфейсу (UI)", page: "стр. 4", target: 1 },
         { id: "toc-3", num: "04", title: "Обучение: Режим «Классика»", page: "стр. 5–6", target: 2 },
-        { id: "toc-4", num: "05", title: "Обучение: Режим «Замазано»", page: "стр. 7–8", target: 3 },
+        { id: "toc-4", num: "05", title: "Все 14 модификаторов раундов", page: "стр. 7–8", target: 3 },
+        { id: "toc-5", num: "06", title: "Обучение: Режим «Замазано»", page: "стр. 9–10", target: 4 },
       ];
 
-  let ty = 312;
+  let ty = 304;
   const rowX = 110;
   const rowW = 744;
-  const rowH = 104;
+  const rowH = 88;
   for (const item of tocItems) {
     const isHov = hovered === item.id;
     const isHere = item.target === 0;
     lCtx.save();
     if (isHov || isHere) {
-      drawHatch(lCtx, rowX, ty, rowW, rowH, 14, isHov ? 0.12 : 0.06, isHov ? 12 : 17);
+      drawHatch(lCtx, rowX, ty, rowW, rowH, 13, isHov ? 0.12 : 0.06, isHov ? 12 : 17);
     } else {
       lCtx.fillStyle = "rgba(42, 34, 24, 0.035)";
       lCtx.beginPath();
-      lCtx.roundRect(rowX, ty, rowW, rowH, 14);
+      lCtx.roundRect(rowX, ty, rowW, rowH, 13);
       lCtx.fill();
     }
     lCtx.strokeStyle = isHov
@@ -378,29 +380,29 @@ function drawSpread0(lCtx, rCtx, lang, hovered, hotspots) {
       : "rgba(52, 40, 28, 0.34)";
     lCtx.lineWidth = isHov ? 3.2 : isHere ? 2.6 : 1.9;
     lCtx.beginPath();
-    lCtx.roundRect(rowX + 1, ty + 1, rowW - 2, rowH - 2, 14);
+    lCtx.roundRect(rowX + 1, ty + 1, rowW - 2, rowH - 2, 13);
     lCtx.stroke();
 
     // Chapter badge
     lCtx.fillStyle = isHere || isHov ? "#185432" : "rgba(56, 44, 32, 0.80)";
     lCtx.beginPath();
-    lCtx.roundRect(rowX + 18, ty + 24, 56, 56, 12);
+    lCtx.roundRect(rowX + 16, ty + 19, 50, 50, 11);
     lCtx.fill();
-    lCtx.font = '700 26px Georgia, "Times New Roman", serif';
+    lCtx.font = '700 24px Georgia, "Times New Roman", serif';
     lCtx.textAlign = "center";
     lCtx.textBaseline = "middle";
     lCtx.fillStyle = "#faf6ea";
-    lCtx.fillText(item.num, rowX + 46, ty + 53);
+    lCtx.fillText(item.num, rowX + 41, ty + 45);
 
-    lCtx.font = '700 28px Georgia, "Times New Roman", serif';
+    lCtx.font = '700 26px Georgia, "Times New Roman", serif';
     lCtx.textAlign = "left";
     lCtx.fillStyle = isHov ? "#144b2c" : "rgba(24, 18, 13, 0.94)";
-    lCtx.fillText(item.title, rowX + 92, ty + 53);
+    lCtx.fillText(item.title, rowX + 82, ty + 45);
 
-    lCtx.font = 'italic 23px Georgia, "Times New Roman", serif';
+    lCtx.font = 'italic 22px Georgia, "Times New Roman", serif';
     lCtx.textAlign = "right";
     lCtx.fillStyle = "rgba(74, 60, 46, 0.76)";
-    lCtx.fillText(`${item.page} →`, rowX + rowW - 22, ty + 53);
+    lCtx.fillText(`${item.page} →`, rowX + rowW - 20, ty + 45);
     lCtx.restore();
 
     if (item.target > 0) {
@@ -416,17 +418,17 @@ function drawSpread0(lCtx, rCtx, lang, hovered, hotspots) {
         label: item.title,
       });
     }
-    ty += rowH + 16;
+    ty += rowH + 12;
   }
 
   // Quick Direct External Links Box at bottom of Page 1
-  drawInkRule(lCtx, 110, 854, 938, true);
+  drawInkRule(lCtx, 110, 854, 926, true);
   lCtx.save();
   lCtx.font = '700 23px Georgia, "Times New Roman", serif';
   lCtx.fillStyle = "rgba(68, 54, 40, 0.78)";
   lCtx.textAlign = "left";
   lCtx.textBaseline = "middle";
-  lCtx.fillText(en ? "QUICK LINKS (OPEN IN NEW TAB)" : "БЫСТРЫЕ ССЫЛКИ (В НОВОЙ ВКЛАДКЕ)", 110, 976);
+  lCtx.fillText(en ? "QUICK LINKS (OPEN IN NEW TAB)" : "БЫСТРЫЕ ССЫЛКИ (В НОВОЙ ВКЛАДКЕ)", 110, 962);
   lCtx.restore();
 
   drawExternalCard(
@@ -435,9 +437,9 @@ function drawSpread0(lCtx, rCtx, lang, hovered, hotspots) {
       id: "quick-github",
       side: "left",
       x: 110,
-      y: 1008,
+      y: 994,
       w: 744,
-      h: 152,
+      h: 156,
       title: en ? "💻 GitHub Repository" : "💻 GitHub репозиторий проекта",
       desc: en
         ? "Full source code: WebGL2 3D engine, Firebase multiplayer & Tauri client"
@@ -455,9 +457,9 @@ function drawSpread0(lCtx, rCtx, lang, hovered, hotspots) {
       id: "quick-drive",
       side: "left",
       x: 110,
-      y: 1180,
+      y: 1170,
       w: 744,
-      h: 152,
+      h: 156,
       title: en ? "📁 Project Assets (Google Drive)" : "📁 Папка с ассетами (Google Drive)",
       desc: en
         ? "Covers, 3D renders, SFX samples & bilingual Gemini TTS voice-overs"
@@ -977,6 +979,161 @@ function drawSpread2(lCtx, rCtx, lang, hovered, hotspots) {
     ry = drawStepBox(rCtx, { ...st, x: 156, y: ry, w: 756 });
   }
 
+  const nextRect = { x: 512, y: 1338, w: 400, h: 78 };
+  drawNavPill(rCtx, {
+    ...nextRect,
+    label: en ? "14 Modifiers →" : "Все 14 модификаторов →",
+    hovered: hovered === "nav-next",
+    accent: true,
+  });
+  hotspots.push({ id: "nav-next", kind: "flip", targetSpread: 3, side: "right", ...nextRect, label: "14 Modifiers" });
+  drawPageNum(rCtx, 6, "right");
+}
+
+// =========================================================================
+// SPREAD 3: All 14 Round Modifiers (Left p.7: 1–7, Right p.8: 8–14)
+// =========================================================================
+function drawModifierCard(ctx, { icon, name, desc, x, y, w }) {
+  ctx.save();
+  ctx.font = '400 22px Georgia, "Times New Roman", serif';
+  const lines = wrapLines(ctx, desc, w - 80);
+  const h = Math.max(88, 44 + lines.length * 28 + 14);
+
+  ctx.fillStyle = "rgba(42, 34, 24, 0.04)";
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 12);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(56, 44, 32, 0.28)";
+  ctx.lineWidth = 1.7;
+  ctx.stroke();
+
+  ctx.font = '700 30px Georgia, "Times New Roman", serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#16502f";
+  ctx.fillText(icon, x + 36, y + h * 0.5);
+
+  ctx.font = '700 25px Georgia, "Times New Roman", serif';
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "rgba(22, 16, 12, 0.96)";
+  ctx.fillText(name, x + 68, y + 12);
+
+  ctx.font = '400 22px Georgia, "Times New Roman", serif';
+  ctx.fillStyle = "rgba(44, 34, 25, 0.90)";
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], x + 68, y + 45 + i * 28);
+  }
+  ctx.restore();
+  return y + h + 11;
+}
+
+function drawSpread3Modifiers(lCtx, rCtx, lang, hovered, hotspots) {
+  const en = lang === "en";
+
+  // --- LEFT PAGE (p. 7): Modifiers 1–7 + Escalating Chance Rule ---
+  drawHeading(lCtx, en ? "14 Modifiers" : "Модификаторы", 244, 134, 48, "left");
+  lCtx.save();
+  lCtx.font = 'italic 23px Georgia, "Times New Roman", serif';
+  lCtx.fillStyle = "#1d5636";
+  lCtx.textAlign = "left";
+  lCtx.textBaseline = "middle";
+  lCtx.fillText(
+    en
+      ? "05 · Round chance: 0% → 20% → 40% → 60% → 80% → 100% (unique each match)"
+      : "05 · Шанс по раундам: 0% → 20% → 40% → 60% → 80% → 100% (не повторяются)",
+    110,
+    206
+  );
+  lCtx.restore();
+  drawInkRule(lCtx, 110, 854, 234, true);
+
+  const modsLeft = en
+    ? [
+        { icon: "⚡", name: "Speed Reading", desc: "Reading time for the textbook fact is cut in half." },
+        { icon: "✨", name: "Double Points", desc: "Every correct quiz answer awards ×2 points." },
+        { icon: "⏱", name: "Blitz Quiz", desc: "Time to answer each quiz question is cut in half." },
+        { icon: "🚫", name: "No Cheating", desc: "The Cheat Sheet is completely disabled this round." },
+        { icon: "👁", name: "Double Snitch", desc: "Catching a real cheater grants ×4 points instead of ×2!" },
+        { icon: "⚖", name: "Harsh Penalty", desc: "False alarm snitch penalty is doubled (−40 pts)." },
+        { icon: "😈", name: "Impunity", desc: "Look Around is disabled, but quiz answer time is slashed." },
+      ]
+    : [
+        { icon: "⚡", name: "Быстрое чтение", desc: "Время на чтение факта сокращается вдвое." },
+        { icon: "✨", name: "Двойные баллы", desc: "Двойные очки (×2) за каждый правильный ответ." },
+        { icon: "⏱", name: "Блиц-тест", desc: "Время на ответы в тесте сокращается вдвое." },
+        { icon: "🚫", name: "Без списывания", desc: "Шпаргалку в этом раунде достать нельзя." },
+        { icon: "👁", name: "Двойной донос", desc: "Успешный донос на списывающего даёт ×4 очки!" },
+        { icon: "⚖", name: "Жёсткий штраф", desc: "Штраф за ложный донос увеличен вдвое (−40 очков)." },
+        { icon: "😈", name: "Безнаказанность", desc: "«Осмотреться» отключено, но время на ответы сильно урезано." },
+      ];
+
+  let ly = 252;
+  for (const m of modsLeft) {
+    ly = drawModifierCard(lCtx, { ...m, x: 110, y: ly, w: 744 });
+  }
+
+  const prevRect = { x: 110, y: 1338, w: 320, h: 78 };
+  drawNavPill(lCtx, {
+    ...prevRect,
+    label: en ? "← Classic" : "← Классика",
+    hovered: hovered === "nav-prev",
+  });
+  hotspots.push({ id: "nav-prev", kind: "flip", targetSpread: 2, side: "left", ...prevRect, label: "Classic" });
+  drawPageNum(lCtx, 7, "left");
+
+  // --- RIGHT PAGE (p. 8): Modifiers 8–14 + Lobby Customization Note ---
+  drawLangSwitchOnRight(rCtx, lang, hovered, hotspots);
+  rCtx.save();
+  rCtx.font = '700 22px Georgia, "Times New Roman", serif';
+  rCtx.fillStyle = "#1d5636";
+  rCtx.textAlign = "left";
+  rCtx.textBaseline = "middle";
+  rCtx.fillText(en ? "05 · ROUND MODIFIERS (8–14)" : "05 · МОДИФИКАТОРЫ (8–14)", 156, 128);
+  rCtx.restore();
+  drawHeading(rCtx, en ? "Chaos & Mind-Games" : "События и интриги", 156, 182, 46, "left");
+  drawInkRule(rCtx, 156, 912, 222, false);
+
+  const modsRight = en
+    ? [
+        { icon: "☕", name: "Coffee Stain", desc: "An espresso blotch covers words on the page (cheat sheet is clean!)." },
+        { icon: "🔦", name: "Lights Out", desc: "Classroom goes dark — read the text using a cursor/finger flashlight." },
+        { icon: "🔤", name: "No Vowels", desc: "All vowels vanish from the fact text while reading!" },
+        { icon: "💥", name: "Mistake Penalty", desc: "Wrong quiz answers deduct −40 points from your score." },
+        { icon: "🤝", name: "Underdog Boost", desc: "Last place earns ×2 points while the leader earns half." },
+        { icon: "🔥", name: "Honest Streak", desc: "Answer every question right without cheating → +150 bonus pts!" },
+        { icon: "🎁", name: "Mystery Bag", desc: "This round's points stay hidden until the grand finale!" },
+      ]
+    : [
+        { icon: "☕", name: "Пролитый кофе", desc: "Клякса закрывает часть слов в книге (в шпаргалке всё чисто!)." },
+        { icon: "🔦", name: "Выключили свет", desc: "Страница тёмная — текст виден только в круге фонарика." },
+        { icon: "🔤", name: "Пропали гласные", desc: "Из текста факта пропадают все гласные буквы!" },
+        { icon: "💥", name: "Цена ошибки", desc: "За неверный ответ в тесте очки уходят в минус (−40)." },
+        { icon: "🤝", name: "Помощь отстающим", desc: "Последнее место получает ×2 очков, а лидер — половину." },
+        { icon: "🔥", name: "Серия", desc: "Все ответы верны без списывания → +150 очков сверху!" },
+        { icon: "🎁", name: "Кот в мешке", desc: "Очки за этот раунд скрыты до самого финала игры!" },
+      ];
+
+  let ry = 242;
+  for (const m of modsRight) {
+    ry = drawModifierCard(rCtx, { ...m, x: 156, y: ry, w: 756 });
+  }
+
+  // Subtle host customization note right above Next button
+  rCtx.save();
+  rCtx.font = 'italic 22px Georgia, "Times New Roman", serif';
+  rCtx.fillStyle = "#1a5233";
+  rCtx.textAlign = "left";
+  rCtx.textBaseline = "middle";
+  rCtx.fillText(
+    en
+      ? "⚙ Tip: In the Multiplayer Lobby, the host can toggle & set custom weights for every modifier!"
+      : "⚙ Совет: в лобби хост может включать/отключать модификаторы и задавать им веса!",
+    156,
+    1306
+  );
+  rCtx.restore();
+
   const nextRect = { x: 526, y: 1338, w: 386, h: 78 };
   drawNavPill(rCtx, {
     ...nextRect,
@@ -984,24 +1141,24 @@ function drawSpread2(lCtx, rCtx, lang, hovered, hotspots) {
     hovered: hovered === "nav-next",
     accent: true,
   });
-  hotspots.push({ id: "nav-next", kind: "flip", targetSpread: 3, side: "right", ...nextRect, label: "Redacted Mode" });
-  drawPageNum(rCtx, 6, "right");
+  hotspots.push({ id: "nav-next", kind: "flip", targetSpread: 4, side: "right", ...nextRect, label: "Redacted Mode" });
+  drawPageNum(rCtx, 8, "right");
 }
 
 // =========================================================================
-// SPREAD 3: Redacted Mode Tutorial (Left p.7 + Right p.8)
+// SPREAD 4: Redacted Mode Tutorial (Left p.9 + Right p.10)
 // =========================================================================
-function drawSpread3(lCtx, rCtx, lang, hovered, hotspots) {
+function drawSpread4(lCtx, rCtx, lang, hovered, hotspots) {
   const en = lang === "en";
 
-  // --- LEFT PAGE (p. 7): Redacted How To Play ---
+  // --- LEFT PAGE (p. 9): Redacted How To Play ---
   drawHeading(lCtx, en ? "Redacted Mode" : "Режим «Замазано»", 244, 134, 48, "left");
   lCtx.save();
   lCtx.font = 'italic 24px Georgia, "Times New Roman", serif';
   lCtx.fillStyle = "#1d5636";
   lCtx.textAlign = "left";
   lCtx.textBaseline = "middle";
-  lCtx.fillText(en ? "05 · Jackbox-Style Classroom Party Show" : "05 · Школьное пати-шоу в стиле Jackbox", 110, 206);
+  lCtx.fillText(en ? "06 · Jackbox-Style Classroom Party Show" : "06 · Школьное пати-шоу в стиле Jackbox", 110, 206);
   lCtx.restore();
   drawInkRule(lCtx, 110, 854, 236, true);
 
@@ -1058,23 +1215,23 @@ function drawSpread3(lCtx, rCtx, lang, hovered, hotspots) {
     ly = drawStepBox(lCtx, { ...st, x: 110, y: ly, w: 744 });
   }
 
-  const prevRect = { x: 110, y: 1338, w: 320, h: 78 };
+  const prevRect = { x: 110, y: 1338, w: 344, h: 78 };
   drawNavPill(lCtx, {
     ...prevRect,
-    label: en ? "← Classic" : "← Классика",
+    label: en ? "← 14 Modifiers" : "← Модификаторы",
     hovered: hovered === "nav-prev",
   });
-  hotspots.push({ id: "nav-prev", kind: "flip", targetSpread: 2, side: "left", ...prevRect, label: "Classic" });
-  drawPageNum(lCtx, 7, "left");
+  hotspots.push({ id: "nav-prev", kind: "flip", targetSpread: 3, side: "left", ...prevRect, label: "14 Modifiers" });
+  drawPageNum(lCtx, 9, "left");
 
-  // --- RIGHT PAGE (p. 8): Sponge Wipe, Scoring & Gemini TTS ---
+  // --- RIGHT PAGE (p. 10): Sponge Wipe, Scoring & Gemini TTS ---
   drawLangSwitchOnRight(rCtx, lang, hovered, hotspots);
   rCtx.save();
   rCtx.font = '700 22px Georgia, "Times New Roman", serif';
   rCtx.fillStyle = "#1d5636";
   rCtx.textAlign = "left";
   rCtx.textBaseline = "middle";
-  rCtx.fillText(en ? "05 · REDACTED (CONT.)" : "05 · ЗАМАЗАНО (ПРОДОЛЖЕНИЕ)", 156, 128);
+  rCtx.fillText(en ? "06 · REDACTED (CONT.)" : "06 · ЗАМАЗАНО (ПРОДОЛЖЕНИЕ)", 156, 128);
   rCtx.restore();
   drawHeading(rCtx, en ? "Truth, Scoring & Voice" : "Правда, очки и озвучка", 156, 182, 46, "left");
   drawInkRule(rCtx, 156, 912, 222, false);
@@ -1191,7 +1348,7 @@ function drawSpread3(lCtx, rCtx, lang, hovered, hotspots) {
   });
   hotspots.push({ id: "nav-play", kind: "play", side: "right", ...playRect, label: "Start Playing" });
 
-  drawPageNum(rCtx, 8, "right");
+  drawPageNum(rCtx, 10, "right");
 }
 
 export function renderHelpSpread(spreadIndex, { lang = "ru", hovered = null, slot = "A" } = {}) {
@@ -1208,7 +1365,8 @@ export function renderHelpSpread(spreadIndex, { lang = "ru", hovered = null, slo
   if (idx === 0) drawSpread0(lCtx, rCtx, lang, hovered, hotspots);
   else if (idx === 1) drawSpread1(lCtx, rCtx, lang, hovered, hotspots);
   else if (idx === 2) drawSpread2(lCtx, rCtx, lang, hovered, hotspots);
-  else drawSpread3(lCtx, rCtx, lang, hovered, hotspots);
+  else if (idx === 3) drawSpread3Modifiers(lCtx, rCtx, lang, hovered, hotspots);
+  else drawSpread4(lCtx, rCtx, lang, hovered, hotspots);
 
   return {
     leftCanvas,

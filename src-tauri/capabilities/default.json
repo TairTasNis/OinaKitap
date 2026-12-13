@@ -1,8 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
+  "description": "Capability for the main window (local + live https://kitap.ilve.dev)",
   "windows": ["main"],
+  "remote": {
+    "urls": ["https://kitap.ilve.dev", "https://kitap.ilve.dev/*"]
+  },
   "permissions": [
     "core:default",
     "core:window:allow-close",

@@ -4,13 +4,14 @@
   "version": "26.12.1",
   "identifier": "com.oinakitap.game",
   "build": {
-    "frontendDist": "../src"
+    "frontendDist": "../src-shell"
   },
   "app": {
     "withGlobalTauri": true,
     "windows": [
       {
         "title": "OinaKitap",
+        "url": "https://kitap.ilve.dev/",
         "width": 1280,
         "height": 720,
         "minWidth": 960,
