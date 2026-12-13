@@ -47,7 +47,8 @@ export class BookSceneController {
   }
 
   resizeCanvas() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isMobile = window.innerWidth <= 820 || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+    const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 2.5 : 2);
     const w = Math.max(1, Math.floor(window.innerWidth * dpr));
     const h = Math.max(1, Math.floor(window.innerHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -109,8 +110,12 @@ export class BookSceneController {
     const zoomRaw = clamp(this.currentPlayT / 0.88, 0, 1);
     const zoomEase = easeOutSharp(zoomRaw, 2.6);
 
-    const startEye = [0.22, 5.10, 3.70];
-    const endEye = [0.0, 3.84, 1.82];
+    const aspect = Math.max(0.42, window.innerWidth / Math.max(1, window.innerHeight));
+    // On narrow portrait phones, pull camera back proportionally so 100% of the open 3D book fits horizontally!
+    const mobilePull = aspect < 1.35 ? Math.min(3.6, 1.58 / aspect) : 1.0;
+
+    const startEye = [0.22, 5.10 * mobilePull, 3.70 * mobilePull];
+    const endEye = [0.0, 3.84 * mobilePull, 1.82 * mobilePull];
     const startTarget = [0.0, 0.05, 0.40];
     const endTarget = [0.0, 0.05, 0.07];
 
@@ -209,6 +214,67 @@ export class BookSceneController {
         engine.setSinglePageTurn(this.singleTurnValue);
         engine.render();
         onComplete?.(targetSpread);
+        this.onStateChange();
+      }
+    };
+
+    this._rafId = requestAnimationFrame(step);
+  }
+
+  /**
+   * Performs a seamless 3D page flip (forward: dir > 0, backward: dir < 0) between any two spreads,
+   * committing the destination textures onto pageLeftMiddle / pageRightMiddle at rest.
+   */
+  flipBetweenCanvases({ direction = 1, fromLeft, fromRight, toLeft, toRight, onComplete }) {
+    this.stopAnimation();
+    const engine = this.ensureEngine();
+
+    this.sceneState = "flipping";
+    sound.playPageFlip();
+    this.onStateChange();
+
+    const forward = direction >= 0;
+    if (forward) {
+      if (fromLeft) engine.updateTextureFromCanvas("pageLeftMiddle", fromLeft);
+      if (fromRight) engine.updateTextureFromCanvas("pageRightMiddle", fromRight);
+      if (toLeft) engine.updateTextureFromCanvas("pageNextLeft", toLeft);
+      if (toRight) engine.updateTextureFromCanvas("pageNextRight", toRight);
+      this.singleTurnValue = 0;
+      engine.setSinglePageTurn(0);
+    } else {
+      if (toLeft) engine.updateTextureFromCanvas("pageLeftMiddle", toLeft);
+      if (toRight) engine.updateTextureFromCanvas("pageRightMiddle", toRight);
+      if (fromLeft) engine.updateTextureFromCanvas("pageNextLeft", fromLeft);
+      if (fromRight) engine.updateTextureFromCanvas("pageNextRight", fromRight);
+      this.singleTurnValue = 1;
+      engine.setSinglePageTurn(1);
+    }
+    engine.render();
+
+    const fromTurn = forward ? 0 : 1;
+    const toTurn = forward ? 1 : 0;
+    this._animStartTs = performance.now();
+
+    const step = (now) => {
+      const t = clamp((now - this._animStartTs) / PAGE_FLIP_DURATION_MS, 0, 1);
+      this.singleTurnValue = lerp(fromTurn, toTurn, t);
+      engine.setSinglePageTurn(this.singleTurnValue);
+      engine.render();
+
+      if (t < 1) {
+        this._rafId = requestAnimationFrame(step);
+      } else {
+        this._rafId = null;
+        if (forward) {
+          if (toLeft) engine.updateTextureFromCanvas("pageLeftMiddle", toLeft);
+          if (toRight) engine.updateTextureFromCanvas("pageRightMiddle", toRight);
+        }
+        this.singleTurnValue = 0;
+        this.currentSpread = 0;
+        this.sceneState = "open";
+        engine.setSinglePageTurn(0);
+        engine.render();
+        onComplete?.();
         this.onStateChange();
       }
     };

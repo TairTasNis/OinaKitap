@@ -18,6 +18,7 @@ import {
   renderNotebookSpread,
   renderCheatNoteCanvas,
   renderChalkboardCanvas,
+  renderChalkboardEndStats,
 } from "./classroom-textures.js";
 import {
   ClassroomMeshBuilder,
@@ -185,10 +186,16 @@ in vec4 vLightPos;
 
 uniform sampler2D uTex;
 uniform sampler2D uShadowMap;
+uniform sampler2D uNormalMap;
+uniform sampler2D uArmMap;
 uniform float uUseTex;
+uniform float uUseNormalMap;
+uniform float uUseArmMap;
+uniform float uNormalStrength;
 uniform vec3 uColor;
 uniform vec2 uUVScale;
 uniform float uRoughness;
+uniform float uMetallic;
 uniform float uEmissive;
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
@@ -196,79 +203,378 @@ uniform vec3 uLampPos;
 
 out vec4 fragColor;
 
+const float PI = 3.14159265359;
+
+// 16-tap Poisson disk for crisp soft sunlit window shadows
+const vec2 POISSON[16] = vec2[16](
+  vec2(-0.94201624, -0.39906216), vec2( 0.94558609, -0.76890725),
+  vec2(-0.09418410, -0.92938870), vec2( 0.34495938,  0.29387760),
+  vec2(-0.91588581,  0.45771432), vec2(-0.81544232, -0.87912464),
+  vec2(-0.38277543,  0.27676845), vec2( 0.97484398,  0.75648379),
+  vec2( 0.44323325, -0.97511554), vec2( 0.53742981, -0.47373420),
+  vec2(-0.26496911, -0.41893023), vec2( 0.79197514,  0.19090188),
+  vec2(-0.24188840,  0.99706507), vec2(-0.81409955,  0.91437590),
+  vec2( 0.19984126,  0.78641367), vec2( 0.14383161, -0.14100790)
+);
+
+mat3 cotangentFrame(vec3 N, vec3 p, vec2 uv) {
+  vec3 dp1 = dFdx(p);
+  vec3 dp2 = dFdy(p);
+  vec2 duv1 = dFdx(uv);
+  vec2 duv2 = dFdy(uv);
+  vec3 dp2perp = cross(dp2, N);
+  vec3 dp1perp = cross(N, dp1);
+  vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+  vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+  float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-8);
+  return mat3(T * invmax, B * invmax, N);
+}
+
 float computeShadow(vec4 lp, vec3 N, vec3 L) {
   vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
-  if (proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99 || proj.z > 0.995) {
+  if (proj.x < 0.008 || proj.x > 0.992 || proj.y < 0.008 || proj.y > 0.992 || proj.z > 0.996) {
     return 1.0;
   }
-  float bias = max(0.0022 * (1.0 - max(dot(N, L), 0.0)), 0.0007);
+  float bias = max(0.0024 * (1.0 - max(dot(N, L), 0.0)), 0.00075);
   vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
+  float angle = fract(sin(dot(vWorldPos.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.283185;
+  float sa = sin(angle), ca = cos(angle);
+  mat2 rot = mat2(ca, -sa, sa, ca);
   float vis = 0.0;
-  for (int x = -1; x <= 1; x++) {
-    for (int y = -1; y <= 1; y++) {
-      float d = texture(uShadowMap, proj.xy + vec2(x, y) * texel * 1.4).r;
-      vis += (proj.z - bias <= d) ? 1.0 : 0.0;
-    }
+  for (int i = 0; i < 16; i++) {
+    vec2 ofs = rot * POISSON[i] * texel * 1.9;
+    float d = texture(uShadowMap, proj.xy + ofs).r;
+    vis += (proj.z - bias <= d) ? 1.0 : 0.0;
   }
-  return mix(0.36, 1.0, vis / 9.0);
+  return vis / 16.0;
+}
+
+float distributionGGX(vec3 N, vec3 H, float rough) {
+  float a = rough * rough;
+  float a2 = a * a;
+  float ndh = max(dot(N, H), 0.0);
+  float denom = (ndh * ndh) * (a2 - 1.0) + 1.0;
+  return a2 / max(PI * denom * denom, 0.0001);
+}
+
+float geometrySchlickGGX(float ndv, float rough) {
+  float r = rough + 1.0;
+  float k = (r * r) / 8.0;
+  return ndv / max(ndv * (1.0 - k) + k, 0.0001);
+}
+
+float geometrySmith(vec3 N, vec3 V, vec3 L, float rough) {
+  return geometrySchlickGGX(max(dot(N, V), 0.0), rough) * geometrySchlickGGX(max(dot(N, L), 0.0), rough);
+}
+
+vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+  return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+vec3 evalPBRLight(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float rough, float metal, vec3 F0) {
+  float ndl = max(dot(N, L), 0.0);
+  if (ndl <= 0.0) return vec3(0.0);
+  vec3 H = normalize(V + L);
+  float D = distributionGGX(N, H, rough);
+  float G = geometrySmith(N, V, L, rough);
+  vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+  vec3 spec = (D * G * F) / max(4.0 * max(dot(N, V), 0.001) * ndl, 0.001);
+  vec3 kD = (vec3(1.0) - F) * (1.0 - metal);
+  return (kD * albedo / PI + spec) * radiance * ndl;
 }
 
 void main() {
-  vec3 N = normalize(vNorm);
+  vec2 uv = vUV * uUVScale;
+  vec3 geomN = normalize(vNorm);
   vec3 V = normalize(uCamPos - vWorldPos);
 
-  vec3 base = uColor;
+  vec3 N = geomN;
+  if (uUseNormalMap > 0.5) {
+    vec3 mapN = texture(uNormalMap, uv).xyz * 2.0 - 1.0;
+    mapN.xy *= uNormalStrength;
+    mat3 TBN = cotangentFrame(geomN, -V, uv);
+    N = normalize(TBN * mapN);
+  }
+
+  vec3 albedo = uColor;
   if (uUseTex > 0.5) {
-    vec3 ts = texture(uTex, vUV * uUVScale).rgb;
-    base *= pow(ts, vec3(2.1));
+    vec3 ts = texture(uTex, uv).rgb;
+    albedo *= pow(ts, vec3(2.2));
+  }
+
+  float ao = vAO;
+  float rough = uRoughness;
+  float metal = uMetallic;
+  if (uUseArmMap > 0.5) {
+    vec3 arm = texture(uArmMap, uv).rgb;
+    ao *= mix(0.45, 1.0, arm.r);
+    rough = clamp(mix(uRoughness, arm.g, 0.82), 0.08, 0.98);
+    metal = max(uMetallic, arm.b);
   }
 
   if (uEmissive > 0.01) {
-    vec3 em = base * (0.35 + uEmissive * 1.25);
+    vec3 em = albedo * (0.42 + uEmissive * 1.45);
+    em = (em * (2.51 * em + 0.03)) / (em * (2.43 * em + 0.59) + 0.14);
     em = pow(clamp(em, 0.0, 1.0), vec3(1.0 / 2.2));
     fragColor = vec4(em, 1.0);
     return;
   }
 
-  vec3 L = normalize(uSunDir);
-  float ndl = max(dot(N, L), 0.0);
-  float sh = computeShadow(vLightPos, N, L);
+  vec3 F0 = mix(vec3(0.04), albedo, metal);
 
-  float hemi = N.y * 0.5 + 0.5;
-  vec3 skyAmb = vec3(0.56, 0.54, 0.48);
-  vec3 gndAmb = vec3(0.28, 0.24, 0.19);
-  vec3 ambient = mix(gndAmb, skyAmb, hemi) * 0.72 * vAO;
+  // 1. Primary Direct Golden Sunlight streaming through the windows!
+  vec3 Lsun = normalize(uSunDir);
+  float sh = computeShadow(vLightPos, geomN, Lsun);
+  vec3 sunRadiance = vec3(3.15, 2.52, 1.72) * sh;
+  vec3 Lo = evalPBRLight(N, V, Lsun, sunRadiance, albedo, rough, metal, F0);
 
-  vec3 sunCol = vec3(1.06, 0.98, 0.86) * 0.92;
-  vec3 direct = sunCol * ndl * sh;
+  // 2. Soft Sky Window Fill Light (cool sunlit sky entering from -X windows)
+  vec3 winDir = normalize(vec3(-0.88, 0.34, -0.10));
+  float winProx = clamp(1.0 - (vWorldPos.x + 5.2) / 11.5, 0.25, 1.0);
+  vec3 skyFillRad = vec3(0.62, 0.74, 0.88) * 0.92 * winProx;
+  Lo += evalPBRLight(N, V, winDir, skyFillRad, albedo, rough, metal, F0);
 
-  vec3 fillDir = normalize(vec3(0.55, 0.45, -0.5));
-  float fillNdl = max(dot(N, fillDir), 0.0);
-  vec3 fill = vec3(0.32, 0.34, 0.36) * fillNdl * 0.32;
+  // 3. Warm Sunlit Wood Floor Bounce GI (upward warm bounce light)
+  vec3 bounceDir = normalize(vec3(0.25, -0.92, 0.18));
+  vec3 bounceRad = vec3(0.55, 0.42, 0.25) * 0.46;
+  Lo += evalPBRLight(N, V, bounceDir, bounceRad, albedo, rough, metal, F0);
 
+  // 4. Local Desk Lamp PBR Point Light (warm golden glow onto your open book & desk)
   vec3 toLamp = uLampPos - vWorldPos;
   float dist = length(toLamp);
   vec3 lDir = toLamp / max(dist, 0.001);
-  float att = 1.0 / (1.0 + 1.35 * dist * dist);
-  float lNdl = max(dot(N, lDir), 0.0);
-  vec3 lampLight = vec3(1.15, 0.92, 0.62) * lNdl * att * 0.85;
+  float att = 1.0 / (1.0 + 1.25 * dist * dist);
+  vec3 lampRad = vec3(2.45, 1.85, 1.15) * att;
+  Lo += evalPBRLight(N, V, lDir, lampRad, albedo, rough, metal, F0);
 
-  vec3 H = normalize(L + V);
-  float specPow = mix(48.0, 8.0, uRoughness);
-  float spec = pow(max(dot(N, H), 0.0), specPow) * (1.0 - uRoughness) * 0.22 * sh;
+  // 5. Hemisphere IBL Ambient + Specular Environment Reflection (makes floor, wood & metal shine!)
+  float hemi = N.y * 0.5 + 0.5;
+  vec3 skyAmb = vec3(0.56, 0.60, 0.64) * 0.68;
+  vec3 gndAmb = vec3(0.36, 0.28, 0.19) * 0.62;
+  vec3 envDiff = mix(gndAmb, skyAmb, hemi);
 
-  vec3 H2 = normalize(lDir + V);
-  float spec2 = pow(max(dot(N, H2), 0.0), specPow) * (1.0 - uRoughness) * 0.18 * att;
+  vec3 R = reflect(-V, N);
+  float rHemi = R.y * 0.5 + 0.5;
+  float windowRefl = pow(max(dot(R, normalize(vec3(-0.92, 0.28, 0.08))), 0.0), mix(18.0, 2.5, rough));
+  vec3 envSpecCol = mix(vec3(0.24, 0.19, 0.14), vec3(0.75, 0.84, 0.95), rHemi)
+                  + vec3(1.55, 1.28, 0.85) * windowRefl * (1.0 - rough * 0.72);
+  vec3 Fenv = fresnelSchlick(max(dot(N, V), 0.0), F0);
+  vec3 kDenv = (1.0 - Fenv) * (1.0 - metal);
+  vec3 ambient = (kDenv * albedo * envDiff + Fenv * envSpecCol * (1.0 - rough * 0.65) * 0.48) * ao;
 
-  vec3 col = base * (ambient + direct + fill + lampLight) + vec3(spec + spec2);
+  vec3 col = ambient + Lo;
 
+  // Subtle sunlit atmospheric haze across the room
   float camDist = length(uCamPos - vWorldPos);
-  float fog = clamp((camDist - 5.2) / 14.0, 0.0, 0.22);
-  col = mix(col, vec3(0.46, 0.44, 0.38), fog);
+  float fog = clamp((camDist - 5.6) / 17.5, 0.0, 0.18);
+  col = mix(col, vec3(0.68, 0.62, 0.50), fog);
 
+  // ACES Filmic Tone Mapping + Gamma
   col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
   col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
   fragColor = vec4(col, 1.0);
+}`;
+
+// ---- Outdoor Sky, Bright Sun & Horizon Shader ----
+const SKY_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=2) in vec2 aUV;
+uniform mat4 uVP;
+out vec3 vWorldPos;
+out vec2 vUV;
+void main() {
+  vWorldPos = aPos;
+  vUV = aUV;
+  gl_Position = uVP * vec4(aPos, 1.0);
+}`;
+
+const SKY_FS = `#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec2 vUV;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uTime;
+out vec4 fragColor;
+
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += a * noise(p);
+    p *= 2.03;
+    a *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  vec3 dir = normalize(vWorldPos - uCamPos);
+  vec3 sunDir = normalize(uSunDir);
+
+  float elev = clamp(dir.y, -0.25, 1.0);
+  // Crisp sunny morning sky gradient
+  vec3 zenithCol = vec3(0.18, 0.48, 0.86);
+  vec3 midSkyCol = vec3(0.46, 0.74, 0.96);
+  vec3 horizCol  = vec3(1.02, 0.88, 0.68);
+  vec3 sky = mix(horizCol, midSkyCol, smoothstep(-0.02, 0.24, elev));
+  sky = mix(sky, zenithCol, smoothstep(0.22, 0.72, elev));
+
+  // Sun disc + layered atmospheric Mie scattering halo
+  float sunCos = max(dot(dir, sunDir), 0.0);
+  float mieWide = pow(sunCos, 6.0) * 0.55;
+  float mieGlow = pow(sunCos, 42.0) * 1.15;
+  float sunCorona = pow(sunCos, 240.0) * 2.8;
+  float sunDisc = smoothstep(0.9968, 0.9986, sunCos) * 4.5;
+  vec3 sunColor = vec3(1.0, 0.93, 0.74);
+  sky += vec3(1.0, 0.82, 0.52) * mieWide + sunColor * (mieGlow + sunCorona) + vec3(1.0, 0.98, 0.92) * sunDisc;
+
+  // Soft sunlit drifting clouds above horizon
+  if (dir.y > 0.02) {
+    vec2 cloudUV = dir.zy / (dir.y + 0.24) * 1.45 + vec2(uTime * 0.012, 0.0);
+    float c = fbm(cloudUV * 2.2);
+    float cloudMask = smoothstep(0.47, 0.74, c) * smoothstep(0.02, 0.16, dir.y) * smoothstep(0.78, 0.25, dir.y);
+    vec3 cloudLit = mix(vec3(0.95, 0.94, 0.92), vec3(1.18, 1.06, 0.84), pow(sunCos, 3.0));
+    sky = mix(sky, cloudLit, cloudMask * 0.72);
+  }
+
+  // Distant sunlit treeline & green schoolyard hills below horizon
+  float hillLine = 0.015 + 0.032 * sin(dir.z * 7.5) + 0.018 * sin(dir.z * 19.0 + 1.4) + 0.012 * noise(vec2(dir.z * 28.0, 2.0));
+  if (dir.y < hillLine) {
+    float treeTex = noise(vec2(dir.z * 52.0, dir.y * 40.0));
+    vec3 foliage = mix(vec3(0.16, 0.30, 0.15), vec3(0.32, 0.48, 0.22), treeTex);
+    // Warm sunlit rim on treetops
+    float rim = smoothstep(hillLine - 0.03, hillLine, dir.y);
+    foliage += vec3(0.35, 0.28, 0.12) * rim * (0.4 + 0.6 * pow(sunCos, 2.0));
+    // Atmospheric haze
+    sky = mix(foliage, horizCol * 0.82, 0.32);
+  }
+
+  // ACES Tone Map
+  sky = (sky * (2.51 * sky + 0.03)) / (sky * (2.43 * sky + 0.59) + 0.14);
+  sky = pow(clamp(sky, 0.0, 1.0), vec3(1.0 / 2.2));
+  fragColor = vec4(sky, 1.0);
+}`;
+
+// ---- High-Quality Volumetric Sunbeam (God Rays) Shader ----
+const GODRAY_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNorm;
+layout(location=2) in vec2 aUV;
+layout(location=3) in float aIntensity;
+uniform mat4 uVP;
+out vec3 vWorldPos;
+out vec3 vNorm;
+out vec2 vUV;
+out float vIntensity;
+void main() {
+  vWorldPos = aPos;
+  vNorm = normalize(aNorm);
+  vUV = aUV;
+  vIntensity = aIntensity;
+  gl_Position = uVP * vec4(aPos, 1.0);
+}`;
+
+const GODRAY_FS = `#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec3 vNorm;
+in vec2 vUV;
+in float vIntensity;
+uniform vec3 uCamPos;
+uniform float uTime;
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+void main() {
+  vec3 V = normalize(uCamPos - vWorldPos);
+  vec3 N = normalize(vNorm);
+
+  // Ultra-soft Fresnel edge fade so volumetric shafts never look like flat polygons
+  float edgeFade = pow(abs(dot(N, V)), 1.35);
+
+  // Soft fade along length (vUV.y = 0 at window, 1 at floor) & across width (vUV.x = 0..1)
+  float lenFade = smoothstep(0.0, 0.09, vUV.y) * pow(1.0 - clamp(vUV.y, 0.0, 1.0), 1.42);
+  float sideFade = sin(clamp(vUV.x, 0.0, 1.0) * 3.14159265);
+  sideFade = pow(max(sideFade, 0.0), 0.72);
+
+  // Shimmering streaming light striations & subtle floating air density
+  float streaks = 0.72 + 0.28 * sin(vUV.x * 22.0 + vWorldPos.z * 3.1 + uTime * 0.22);
+  float airNoise = 0.78 + 0.22 * vnoise(vec2(vUV.x * 5.0 + uTime * 0.06, vUV.y * 4.0 - uTime * 0.08));
+
+  // Fade gently if camera is directly inside the beam plane
+  float camDist = length(uCamPos - vWorldPos);
+  float nearFade = smoothstep(0.32, 1.25, camDist);
+
+  float alpha = edgeFade * lenFade * sideFade * streaks * airNoise * nearFade * vIntensity;
+  vec3 rayCol = mix(vec3(1.0, 0.94, 0.76), vec3(1.0, 0.84, 0.56), vUV.y);
+  fragColor = vec4(rayCol * alpha, alpha);
+}`;
+
+// ---- Floating Sunlit Dust Motes Shader ----
+const DUST_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aBasePos;
+layout(location=1) in vec3 aSeed;
+uniform mat4 uVP;
+uniform float uTime;
+out float vAlpha;
+void main() {
+  vec3 p = aBasePos;
+  p.x += sin(uTime * (0.28 + aSeed.x * 0.25) + aSeed.y * 6.28) * 0.18;
+  p.y += cos(uTime * (0.22 + aSeed.y * 0.20) + aSeed.z * 6.28) * 0.14;
+  p.z += sin(uTime * (0.25 + aSeed.z * 0.22) + aSeed.x * 6.28) * 0.16;
+  vec4 clip = uVP * vec4(p, 1.0);
+  gl_Position = clip;
+  float dist = max(clip.w, 0.5);
+  gl_PointSize = clamp((16.0 + aSeed.x * 16.0) / dist, 2.0, 9.5);
+  float twinkle = 0.45 + 0.55 * sin(uTime * (1.2 + aSeed.y * 1.8) + aSeed.z * 12.0);
+  vAlpha = twinkle * smoothstep(9.0, 1.8, dist) * 0.52;
+}`;
+
+const DUST_FS = `#version 300 es
+precision highp float;
+in float vAlpha;
+out vec4 fragColor;
+void main() {
+  vec2 c = gl_PointCoord - vec2(0.5);
+  float r = length(c) * 2.0;
+  float glow = pow(clamp(1.0 - r, 0.0, 1.0), 2.2);
+  if (glow <= 0.01) discard;
+  fragColor = vec4(vec3(1.0, 0.94, 0.74) * glow * vAlpha, glow * vAlpha);
 }`;
 
 // ---- Shared Classroom 16-Seat Grid (4 cols x 4 rows) ----
@@ -324,6 +630,11 @@ export class ClassroomEngine {
     // Camera state
     this.lookAroundTarget = 0; // 0 = Desk/Book only, 1 = Look around classroom
     this.lookAroundProgress = 0;
+    this.endBoardTarget = 0; // 1 = Zoom directly onto front chalkboard for end-of-game chalk stats!
+    this.endBoardProgress = 0;
+    this.mobilePageTarget = 0; // 0 = Left page focus on portrait phone, 1 = Right page focus
+    this.mobilePageProgress = 0;
+    this.chalkboardHeadHotspots = [];
     this.lookYaw = this.getDefaultLookYaw();
     this.lookPitch = -0.05;
     this.targetYaw = this.lookYaw;
@@ -351,6 +662,7 @@ export class ClassroomEngine {
     this._initShadowMap();
     this._initTextures();
     this._initStaticMeshes();
+    this._initAtmosphereMeshes();
     this._initDynamicMeshes();
     this.setLocalSeat(0);
   }
@@ -420,20 +732,51 @@ export class ClassroomEngine {
       uLightVP: gl.getUniformLocation(this.mainProg, "uLightVP"),
       uTex: gl.getUniformLocation(this.mainProg, "uTex"),
       uShadowMap: gl.getUniformLocation(this.mainProg, "uShadowMap"),
+      uNormalMap: gl.getUniformLocation(this.mainProg, "uNormalMap"),
+      uArmMap: gl.getUniformLocation(this.mainProg, "uArmMap"),
       uUseTex: gl.getUniformLocation(this.mainProg, "uUseTex"),
+      uUseNormalMap: gl.getUniformLocation(this.mainProg, "uUseNormalMap"),
+      uUseArmMap: gl.getUniformLocation(this.mainProg, "uUseArmMap"),
+      uNormalStrength: gl.getUniformLocation(this.mainProg, "uNormalStrength"),
       uColor: gl.getUniformLocation(this.mainProg, "uColor"),
       uUVScale: gl.getUniformLocation(this.mainProg, "uUVScale"),
       uRoughness: gl.getUniformLocation(this.mainProg, "uRoughness"),
+      uMetallic: gl.getUniformLocation(this.mainProg, "uMetallic"),
       uEmissive: gl.getUniformLocation(this.mainProg, "uEmissive"),
       uCamPos: gl.getUniformLocation(this.mainProg, "uCamPos"),
       uSunDir: gl.getUniformLocation(this.mainProg, "uSunDir"),
       uLampPos: gl.getUniformLocation(this.mainProg, "uLampPos"),
     };
+
+    this.skyProg = this._link(SKY_VS, SKY_FS);
+    this.skyLoc = {
+      uVP: gl.getUniformLocation(this.skyProg, "uVP"),
+      uCamPos: gl.getUniformLocation(this.skyProg, "uCamPos"),
+      uSunDir: gl.getUniformLocation(this.skyProg, "uSunDir"),
+      uTime: gl.getUniformLocation(this.skyProg, "uTime"),
+    };
+
+    this.godrayProg = this._link(GODRAY_VS, GODRAY_FS);
+    this.godrayLoc = {
+      uVP: gl.getUniformLocation(this.godrayProg, "uVP"),
+      uCamPos: gl.getUniformLocation(this.godrayProg, "uCamPos"),
+      uTime: gl.getUniformLocation(this.godrayProg, "uTime"),
+    };
+
+    this.dustProg = this._link(DUST_VS, DUST_FS);
+    this.dustLoc = {
+      uVP: gl.getUniformLocation(this.dustProg, "uVP"),
+      uTime: gl.getUniformLocation(this.dustProg, "uTime"),
+    };
   }
 
   _initShadowMap() {
     const gl = this.gl;
-    this.shadowSize = 2048;
+    const isMobile =
+      typeof window !== "undefined" &&
+      (window.innerWidth <= 820 || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches));
+    this.isMobile = isMobile;
+    this.shadowSize = isMobile ? 1024 : 2048;
     this.shadowTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.texImage2D(
@@ -453,17 +796,28 @@ export class ClassroomEngine {
     gl.readBuffer(gl.NONE);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-    this.sunDir = [-0.56, 0.78, 0.28];
+    // Golden-hour / bright morning sun positioned directly visible through the upper classroom windows!
+    this.sunDir = [-0.89, 0.32, -0.32];
     const sl = Math.hypot(...this.sunDir);
     this.sunDir = this.sunDir.map((v) => v / sl);
-    const lightEye = [this.sunDir[0] * 11, this.sunDir[1] * 11 + 1.2, this.sunDir[2] * 11 - 0.8];
-    const lv = m4LookAt(lightEye, [0, 0.8, -0.8], [0, 1, 0]);
-    const lp = m4Ortho(-7.2, 7.2, -6.5, 6.5, 1.0, 24.0);
+    const lightEye = [this.sunDir[0] * 12.5, this.sunDir[1] * 12.5 + 1.5, this.sunDir[2] * 12.5 - 0.6];
+    const lv = m4LookAt(lightEye, [0, 0.9, -0.6], [0, 1, 0]);
+    const lp = m4Ortho(-8.2, 8.2, -6.8, 6.8, 1.0, 26.0);
     this.lightVP = m4Mul(lp, lv);
   }
 
   _uploadTexture(canvas, repeat = false) {
     const gl = this.gl;
+    if (this._anisoExt === undefined) {
+      this._anisoExt =
+        gl.getExtension("EXT_texture_filter_anisotropic") ||
+        gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic") ||
+        gl.getExtension("MOZ_EXT_texture_filter_anisotropic") ||
+        null;
+      this._maxAniso = this._anisoExt
+        ? Math.min(16, gl.getParameter(this._anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4)
+        : 1;
+    }
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -474,6 +828,9 @@ export class ClassroomEngine {
     const wrap = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    if (this._anisoExt) {
+      gl.texParameterf(gl.TEXTURE_2D, this._anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, this._maxAniso);
+    }
     return t;
   }
 
@@ -506,6 +863,17 @@ export class ClassroomEngine {
       flipFront: this._uploadTexture(this.flipFrontCanvas, false),
       flipBack: this._uploadTexture(this.flipBackCanvas, false),
       cheatNote: this._uploadTexture(this.cheatNoteCanvas, false),
+      // Procedural PBR Normal + ARM (AO/Roughness/Metallic) maps
+      floorNormal: this._uploadTexture(raw.pbr.floor.normal, true),
+      floorArm: this._uploadTexture(raw.pbr.floor.arm, true),
+      deskTopNormal: this._uploadTexture(raw.pbr.deskTop.normal, false),
+      deskTopArm: this._uploadTexture(raw.pbr.deskTop.arm, false),
+      oakNormal: this._uploadTexture(raw.pbr.oak.normal, true),
+      oakArm: this._uploadTexture(raw.pbr.oak.arm, true),
+      wallNormal: this._uploadTexture(raw.pbr.wall.normal, true),
+      wallArm: this._uploadTexture(raw.pbr.wall.arm, true),
+      chalkboardNormal: this._uploadTexture(raw.pbr.chalkboard.normal, false),
+      chalkboardArm: this._uploadTexture(raw.pbr.chalkboard.arm, false),
     };
   }
 
@@ -564,8 +932,62 @@ export class ClassroomEngine {
    * Обновляет надписи мелом на 3D-доске в классе (текущий раунд и активные модификаторы).
    */
   updateChalkboard(opts) {
+    this.chalkboardHeadHotspots = [];
     renderChalkboardCanvas(this.chalkboardCanvas, opts);
     this._uploadCanvasToTex(this.tex.chalkboard, this.chalkboardCanvas);
+  }
+
+  /**
+   * Рисует финальную меловую статистику прямо на 3D-доске (2048x1024)
+   * и сохраняет UV-хитбоксы всех голов для наведения мышкой!
+   */
+  updateChalkboardEndStats(statsPayload) {
+    this.chalkboardHeadHotspots = renderChalkboardEndStats(this.chalkboardCanvas, statsPayload) || [];
+    this._uploadCanvasToTex(this.tex.chalkboard, this.chalkboardCanvas);
+  }
+
+  setEndBoardFocus(enabled) {
+    this.endBoardTarget = enabled ? 1 : 0;
+  }
+
+  setMobilePageFocus(side, instant = false) {
+    this.mobilePageTarget = side === "right" ? 1 : 0;
+    if (instant) {
+      this.mobilePageProgress = this.mobilePageTarget;
+    }
+  }
+
+  projectChalkboardUV(u, v) {
+    const bw = 4.9, bh = 1.68, by = 1.78, bz = -6.2 + 0.06;
+    const wx = -bw * 0.5 + u * bw;
+    const wy = by + bh * 0.5 - v * bh;
+    return this.projectWorldPoint(wx, wy, bz);
+  }
+
+  pickChalkboardHeadAtScreenPoint(clientX, clientY) {
+    if (this.endBoardProgress < 0.65 || !this.chalkboardHeadHotspots.length) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+
+    let best = null;
+    let bestDist = Infinity;
+    for (const hs of this.chalkboardHeadHotspots) {
+      const center = this.projectChalkboardUV(hs.u, hs.v);
+      if (!center.visible) continue;
+      const edge = this.projectChalkboardUV(hs.u + hs.rU, hs.v);
+      const radiusPx = Math.max(12, Math.abs(edge.x - center.x) + 4);
+      const d = Math.hypot(px - center.x, py - center.y);
+      if (d <= radiusPx && d < bestDist) {
+        bestDist = d;
+        best = {
+          ...hs,
+          screenX: rect.left + center.x,
+          screenY: rect.top + center.y - radiusPx * 0.85,
+        };
+      }
+    }
+    return best;
   }
 
   setCheating(flag) {
@@ -620,9 +1042,13 @@ export class ClassroomEngine {
         mesh: this._uploadMesh(builder),
         model: opts.model || m4Identity(),
         tex: opts.tex || null,
+        normalMap: opts.normalMap || null,
+        armMap: opts.armMap || null,
+        normalStrength: opts.normalStrength ?? 1.0,
         color: opts.color || [1, 1, 1],
         uvScale: opts.uvScale || [1, 1],
         roughness: opts.roughness ?? 0.78,
+        metallic: opts.metallic ?? 0.0,
         emissive: opts.emissive ?? 0,
         castShadow: opts.castShadow !== false,
       });
@@ -633,46 +1059,98 @@ export class ClassroomEngine {
     const Z1 = 5.0;
     const H = 3.65;
 
-    // 1. Floor
+    // 1. Floor (PBR varnished wood planks with normal relief & specular sheen)
     const floorB = new ClassroomMeshBuilder();
     floorB.addFlatQuad([-W, 0, Z0], [W, 0, Z0], [W, 0, Z1], [-W, 0, Z1], [0, 0], [1, 0], [1, 1], [0, 1], 1.0);
-    push(floorB, { tex: this.tex.floor, uvScale: [6, 6], roughness: 0.72, castShadow: false });
+    push(floorB, {
+      tex: this.tex.floor,
+      normalMap: this.tex.floorNormal,
+      armMap: this.tex.floorArm,
+      normalStrength: 1.35,
+      uvScale: [6, 6],
+      roughness: 0.42,
+      castShadow: false,
+    });
 
     // 2. Ceiling
     const ceilB = new ClassroomMeshBuilder();
     ceilB.addFlatQuad([-W, H, Z1], [W, H, Z1], [W, H, Z0], [-W, H, Z0], [0, 0], [1, 0], [1, 1], [0, 1], 0.96);
-    push(ceilB, { color: [0.88, 0.85, 0.78], roughness: 0.92, castShadow: false });
+    push(ceilB, { color: [0.90, 0.87, 0.80], roughness: 0.92, castShadow: false });
 
-    // 3. Walls
+    // 3. Front, Back & Right Walls (solid)
     const wallsB = new ClassroomMeshBuilder();
     wallsB.addFlatQuad([-W, H, Z0], [W, H, Z0], [W, 0, Z0], [-W, 0, Z0], [0, 0], [3, 0], [3, 1], [0, 1], 0.98);
     wallsB.addFlatQuad([W, H, Z1], [-W, H, Z1], [-W, 0, Z1], [W, 0, Z1], [0, 0], [3, 0], [3, 1], [0, 1], 0.95);
     wallsB.addFlatQuad([W, H, Z0], [W, H, Z1], [W, 0, Z1], [W, 0, Z0], [0, 0], [3.5, 0], [3.5, 1], [0, 1], 0.96);
-    wallsB.addFlatQuad([-W, H, Z1], [-W, H, Z0], [-W, 0, Z0], [-W, 0, Z1], [0, 0], [3.5, 0], [3.5, 1], [0, 1], 0.96);
-    push(wallsB, { tex: this.tex.wall, uvScale: [1, 1], roughness: 0.88, castShadow: false });
+    push(wallsB, {
+      tex: this.tex.wall,
+      normalMap: this.tex.wallNormal,
+      armMap: this.tex.wallArm,
+      normalStrength: 1.05,
+      uvScale: [1, 1],
+      roughness: 0.84,
+      castShadow: false,
+    });
 
-    // 4. Sunlit Windows on Left Wall (-X)
-    const winFrameB = new ClassroomMeshBuilder();
-    const winGlassB = new ClassroomMeshBuilder();
-    for (const wz of [-3.9, -0.9, 2.1]) {
-      winGlassB.addFlatQuad(
-        [-W + 0.03, 2.86, wz + 0.95],
-        [-W + 0.03, 2.86, wz - 0.95],
-        [-W + 0.03, 1.08, wz - 0.95],
-        [-W + 0.03, 1.08, wz + 0.95],
-        [0, 0], [1, 0], [1, 1], [0, 1], 1.0
+    // 4. Left Wall (-X) WITH REAL ARCHITECTURAL WINDOW CUTOUTS so outdoor Sun & Sky shine directly through!
+    const winCenters = [-3.9, -0.9, 2.1];
+    const winHalfW = 0.95;
+    const winBotY = 1.08;
+    const winTopY = 2.86;
+    const wallT = 0.24; // deep recessed window thickness
+    const leftWallB = new ClassroomMeshBuilder();
+
+    const addLeftWallSeg = (za, zb, ya, yb) => {
+      if (zb - za < 0.01 || yb - ya < 0.01) return;
+      const u0 = (za - Z0) / (Z1 - Z0) * 3.5;
+      const u1 = (zb - Z0) / (Z1 - Z0) * 3.5;
+      const v0 = 1 - yb / H;
+      const v1 = 1 - ya / H;
+      // Inner classroom face (+X normal)
+      leftWallB.addFlatQuad(
+        [-W, yb, zb], [-W, yb, za], [-W, ya, za], [-W, ya, zb],
+        [u1, v0], [u0, v0], [u0, v1], [u1, v1], 0.96
       );
-      winFrameB.addBox(-W + 0.05, 2.91, wz, 0.10, 0.10, 2.08);
-      winFrameB.addBox(-W + 0.09, 1.03, wz, 0.20, 0.10, 2.16);
-      winFrameB.addBox(-W + 0.05, 1.97, wz - 0.99, 0.10, 1.88, 0.10);
-      winFrameB.addBox(-W + 0.05, 1.97, wz + 0.99, 0.10, 1.88, 0.10);
-      winFrameB.addBox(-W + 0.05, 1.97, wz, 0.08, 1.80, 0.06);
-      winFrameB.addBox(-W + 0.05, 2.22, wz, 0.08, 0.06, 1.92);
-    }
-    push(winGlassB, { color: [0.98, 0.96, 0.88], emissive: 0.92, castShadow: false });
-    push(winFrameB, { color: [0.82, 0.78, 0.70], roughness: 0.65, castShadow: false });
+      // Outer shadow-casting blocker slab (-X face so sun shadow map cleanly carves window light patches!)
+      leftWallB.addBox(-W - wallT * 0.52, (ya + yb) * 0.5, (za + zb) * 0.5, wallT, yb - ya, zb - za, 0.92);
+    };
 
-    // 5. Front Chalkboard + Oak Frame + Chalk Tray + Teacher Desk + Bookshelf + Clock
+    // Full bottom apron below windows & top header above windows
+    addLeftWallSeg(Z0, Z1, 0, winBotY);
+    addLeftWallSeg(Z0, Z1, winTopY, H);
+    // Vertical pillars between & around windows
+    let zCursor = Z0;
+    for (const wz of winCenters) {
+      addLeftWallSeg(zCursor, wz - winHalfW, winBotY, winTopY);
+      zCursor = wz + winHalfW;
+    }
+    addLeftWallSeg(zCursor, Z1, winBotY, winTopY);
+
+    push(leftWallB, {
+      tex: this.tex.wall,
+      normalMap: this.tex.wallNormal,
+      armMap: this.tex.wallArm,
+      normalStrength: 1.05,
+      uvScale: [1, 1],
+      roughness: 0.82,
+      castShadow: true,
+    });
+
+    // Recessed Window Frames, Deep Sills & Shadow-Casting Mullions
+    const winFrameB = new ClassroomMeshBuilder();
+    for (const wz of winCenters) {
+      // Deep painted wooden sill & recessed jamb surround
+      winFrameB.addBox(-W - 0.06, winTopY + 0.03, wz, wallT + 0.14, 0.09, winHalfW * 2 + 0.18);
+      winFrameB.addBox(-W - 0.02, winBotY - 0.03, wz, wallT + 0.24, 0.09, winHalfW * 2 + 0.26);
+      winFrameB.addBox(-W - 0.06, (winBotY + winTopY) * 0.5, wz - winHalfW - 0.03, wallT + 0.12, winTopY - winBotY + 0.06, 0.09);
+      winFrameB.addBox(-W - 0.06, (winBotY + winTopY) * 0.5, wz + winHalfW + 0.03, wallT + 0.12, winTopY - winBotY + 0.06, 0.09);
+      // Center vertical & horizontal mullions (cast authentic window cross shadows!)
+      winFrameB.addBox(-W - 0.08, (winBotY + winTopY) * 0.5, wz, 0.07, winTopY - winBotY, 0.055);
+      winFrameB.addBox(-W - 0.08, 2.22, wz, 0.07, 0.055, winHalfW * 2);
+    }
+    push(winFrameB, { color: [0.92, 0.89, 0.82], roughness: 0.42, castShadow: true });
+
+    // 5. Front Chalkboard (HD 2048x1024 + Slate PBR Normal/ARM) + Oak Frame + Chalk Tray + Teacher Desk + Bookshelf + Clock
     const boardSurfB = new ClassroomMeshBuilder();
     const bw = 4.9, bh = 1.68, by = 1.78, bz = Z0 + 0.06;
     boardSurfB.addFlatQuad(
@@ -682,7 +1160,14 @@ export class ClassroomEngine {
       [-bw * 0.5, by - bh * 0.5, bz],
       [0, 0], [1, 0], [1, 1], [0, 1], 1.0
     );
-    push(boardSurfB, { tex: this.tex.chalkboard, roughness: 0.86, castShadow: false });
+    push(boardSurfB, {
+      tex: this.tex.chalkboard,
+      normalMap: this.tex.chalkboardNormal,
+      armMap: this.tex.chalkboardArm,
+      normalStrength: 0.45,
+      roughness: 0.82,
+      castShadow: false,
+    });
 
     const oakPropsB = new ClassroomMeshBuilder();
     oakPropsB.addBox(0, by + bh * 0.5 + 0.045, bz - 0.01, bw + 0.18, 0.09, 0.08);
@@ -784,11 +1269,146 @@ export class ClassroomEngine {
       deskMetalB.addBox(x + 0.19, 0.22, cz + 0.18, 0.032, 0.44, 0.032);
     }
 
-    push(deskTopsB, { tex: this.tex.deskTop, roughness: 0.68 });
-    push(oakPropsB, { tex: this.tex.oak, uvScale: [1, 1], roughness: 0.72 });
-    push(deskMetalB, { color: [0.16, 0.17, 0.19], roughness: 0.45 });
+    push(deskTopsB, {
+      tex: this.tex.deskTop,
+      normalMap: this.tex.deskTopNormal,
+      armMap: this.tex.deskTopArm,
+      normalStrength: 1.0,
+      roughness: 0.44,
+    });
+    push(oakPropsB, {
+      tex: this.tex.oak,
+      normalMap: this.tex.oakNormal,
+      armMap: this.tex.oakArm,
+      normalStrength: 1.15,
+      uvScale: [1, 1],
+      roughness: 0.48,
+    });
+    push(deskMetalB, { color: [0.16, 0.17, 0.20], roughness: 0.30, metallic: 0.82 });
 
     this.staticDrawList = drawList;
+  }
+
+  _initAtmosphereMeshes() {
+    const gl = this.gl;
+
+    // 1. Outdoor Panoramic Sky & Bright Sun Backdrop outside the left (-X) windows
+    const skyB = new ClassroomMeshBuilder();
+    skyB.addFlatQuad(
+      [-22, 19, 26], [-22, 19, -26], [-22, -6, -26], [-22, -6, 26],
+      [0, 0], [1, 0], [1, 1], [0, 1], 1.0
+    );
+    // Side return panels so wide angles through windows never see void
+    skyB.addFlatQuad(
+      [-22, 19, -26], [-5.2, 19, -26], [-5.2, -6, -26], [-22, -6, -26],
+      [0, 0], [1, 0], [1, 1], [0, 1], 1.0
+    );
+    skyB.addFlatQuad(
+      [-5.2, 19, 26], [-22, 19, 26], [-22, -6, 26], [-5.2, -6, 26],
+      [0, 0], [1, 0], [1, 1], [0, 1], 1.0
+    );
+    this.skyMesh = this._uploadMesh(skyB);
+
+    // 2. High-Quality Volumetric Sunbeam (God Ray) Light Shafts streaming from each window pane!
+    // Direction of incoming light ray = -sunDir
+    const rayDir = [-this.sunDir[0], -this.sunDir[1], -this.sunDir[2]];
+    const godrayB = new ClassroomMeshBuilder();
+    const W = 5.2;
+    const winCenters = [-3.9, -0.9, 2.1];
+
+    const addBeamQuad = (p0, p1, p2, p3, intensity) => {
+      // Computes normal perpendicular to beam sheet so Fresnel fade works smoothly from all angles
+      const e1x = p3[0] - p0[0], e1y = p3[1] - p0[1], e1z = p3[2] - p0[2];
+      const e2x = p1[0] - p0[0], e2y = p1[1] - p0[1], e2z = p1[2] - p0[2];
+      let nx = e1y * e2z - e1z * e2y;
+      let ny = e1z * e2x - e1x * e2z;
+      let nz = e1x * e2y - e1y * e2x;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      const i0 = godrayB.addVertex(p0[0], p0[1], p0[2], nx, ny, nz, 0, 0, intensity);
+      const i1 = godrayB.addVertex(p1[0], p1[1], p1[2], nx, ny, nz, 1, 0, intensity);
+      const i2 = godrayB.addVertex(p2[0], p2[1], p2[2], nx, ny, nz, 1, 1, intensity);
+      const i3 = godrayB.addVertex(p3[0], p3[1], p3[2], nx, ny, nz, 0, 1, intensity);
+      godrayB.addQuad(i0, i1, i2, i3);
+    };
+
+    const projectAlongRay = (p, len) => [
+      p[0] + rayDir[0] * len,
+      Math.max(0.02, p[1] + rayDir[1] * len),
+      p[2] + rayDir[2] * len,
+    ];
+
+    for (const wz of winCenters) {
+      const len = 6.2;
+      const xStart = -W + 0.04;
+      // Layered criss-cross volumetric light sheets inside each window beam for rich 3D volume from every angle
+      const slices = [
+        { y0: 2.82, y1: 1.15, z0: wz - 0.88, z1: wz + 0.88, mode: "horiz", inten: 0.145 },
+        { y0: 2.75, y1: 2.25, z0: wz - 0.86, z1: wz + 0.86, mode: "horiz", inten: 0.165 },
+        { y0: 2.15, y1: 1.20, z0: wz - 0.86, z1: wz + 0.86, mode: "horiz", inten: 0.125 },
+        // Diagonal interior cross-sheets so beam looks solid even when looking straight down its axis
+        { y0: 2.80, y1: 1.18, z0: wz - 0.82, z1: wz - 0.12, mode: "vert", inten: 0.125 },
+        { y0: 2.80, y1: 1.18, z0: wz + 0.12, z1: wz + 0.82, mode: "vert", inten: 0.125 },
+        { y0: 2.80, y1: 1.18, z0: wz - 0.55, z1: wz + 0.55, mode: "vert", inten: 0.145 },
+      ];
+
+      for (const sl of slices) {
+        if (sl.mode === "horiz") {
+          const ym = (sl.y0 + sl.y1) * 0.5;
+          const a = [xStart, ym, sl.z0];
+          const b = [xStart, ym, sl.z1];
+          const bFar = projectAlongRay([xStart, ym, sl.z1 + 0.24], len);
+          const aFar = projectAlongRay([xStart, ym, sl.z0 - 0.24], len);
+          addBeamQuad(a, b, bFar, aFar, sl.inten);
+        } else {
+          const zm = (sl.z0 + sl.z1) * 0.5;
+          const top = [xStart, sl.y0, zm];
+          const bot = [xStart, sl.y1, zm];
+          const botFar = projectAlongRay([xStart, sl.y1, zm], len * 0.78);
+          const topFar = projectAlongRay([xStart, sl.y0, zm], len * 1.05);
+          addBeamQuad(top, bot, botFar, topFar, sl.inten);
+        }
+      }
+    }
+    this.godrayMesh = this._uploadMesh(godrayB);
+
+    // 3. 180 Sunlit Floating Dust Motes inside the 3 window light shafts!
+    const dustCount = 180;
+    const dustData = new Float32Array(dustCount * 6);
+    let seed = 4242;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < dustCount; i++) {
+      const wz = winCenters[i % winCenters.length];
+      const tLen = 0.25 + rnd() * 4.8;
+      const wy = 1.12 + rnd() * 1.70;
+      const wzLocal = wz + (rnd() - 0.5) * 1.85;
+      const px = -W + 0.15 + rayDir[0] * tLen + (rnd() - 0.5) * 0.45;
+      const py = Math.max(0.25, wy + rayDir[1] * tLen + (rnd() - 0.5) * 0.35);
+      const pz = wzLocal + rayDir[2] * tLen + (rnd() - 0.5) * 0.45;
+      const o = i * 6;
+      dustData[o] = px;
+      dustData[o + 1] = py;
+      dustData[o + 2] = pz;
+      dustData[o + 3] = rnd();
+      dustData[o + 4] = rnd();
+      dustData[o + 5] = rnd();
+    }
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, dustData, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 6 * 4, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 6 * 4, 3 * 4);
+    gl.bindVertexArray(null);
+    this.dustVao = vao;
+    this.dustCount = dustCount;
   }
 
   _initDynamicMeshes() {
@@ -1274,7 +1894,7 @@ export class ClassroomEngine {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.isMobile ? 2.5 : 2);
     const rect = this.canvas.getBoundingClientRect();
     const w = Math.max(2, Math.round((rect.width || window.innerWidth) * dpr));
     const h = Math.max(2, Math.round((rect.height || window.innerHeight) * dpr));
@@ -1291,19 +1911,49 @@ export class ClassroomEngine {
     gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
   }
 
-  _drawMeshMain(mesh, model, { tex = null, color = [1, 1, 1], uvScale = [1, 1], roughness = 0.75, emissive = 0 }) {
+  _drawMeshMain(
+    mesh,
+    model,
+    {
+      tex = null,
+      normalMap = null,
+      armMap = null,
+      normalStrength = 1.0,
+      color = [1, 1, 1],
+      uvScale = [1, 1],
+      roughness = 0.75,
+      metallic = 0.0,
+      emissive = 0,
+    }
+  ) {
     const gl = this.gl;
     gl.uniformMatrix4fv(this.loc.uModel, false, model);
     gl.uniform3fv(this.loc.uColor, color);
     gl.uniform2fv(this.loc.uUVScale, uvScale);
     gl.uniform1f(this.loc.uRoughness, roughness);
+    gl.uniform1f(this.loc.uMetallic, metallic);
     gl.uniform1f(this.loc.uEmissive, emissive);
+    gl.uniform1f(this.loc.uNormalStrength, normalStrength);
     if (tex) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.uniform1f(this.loc.uUseTex, 1.0);
     } else {
       gl.uniform1f(this.loc.uUseTex, 0.0);
+    }
+    if (normalMap) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, normalMap);
+      gl.uniform1f(this.loc.uUseNormalMap, 1.0);
+    } else {
+      gl.uniform1f(this.loc.uUseNormalMap, 0.0);
+    }
+    if (armMap) {
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, armMap);
+      gl.uniform1f(this.loc.uUseArmMap, 1.0);
+    } else {
+      gl.uniform1f(this.loc.uUseArmMap, 0.0);
     }
     gl.bindVertexArray(mesh.vao);
     gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
@@ -1461,9 +2111,19 @@ export class ClassroomEngine {
       this.lookAroundProgress = Math.max(0, this.lookAroundProgress - safeDt * speed);
     }
 
+    // Smooth cinematic zoom onto front chalkboard at the end of the game
+    const boardSpeed = 0.85;
+    if (this.endBoardProgress < this.endBoardTarget) {
+      this.endBoardProgress = Math.min(1, this.endBoardProgress + safeDt * boardSpeed);
+    } else if (this.endBoardProgress > this.endBoardTarget) {
+      this.endBoardProgress = Math.max(0, this.endBoardProgress - safeDt * boardSpeed);
+    }
+
     const camK = 1 - Math.exp(-12 * safeDt);
     this.lookYaw = lerp(this.lookYaw, this.targetYaw, camK);
     this.lookPitch = lerp(this.lookPitch, this.targetPitch, camK);
+    const pageK = 1 - Math.exp(-14 * safeDt);
+    this.mobilePageProgress = lerp(this.mobilePageProgress, this.mobilePageTarget, pageK);
 
     // Smoothly animate 3D cheat-sheet pocket pull & bait lean
     const cheatSpeed = 2.05;
@@ -1511,45 +2171,88 @@ export class ClassroomEngine {
     const aspect = w / h;
 
     const u = smootherstep(this.lookAroundProgress);
-    const c = smootherstep(this.cheatProgress) * (1 - u);
-    const b = smootherstep(this.baitProgress) * (1 - u);
+    const eb = smootherstep(this.endBoardProgress);
+    const c = smootherstep(this.cheatProgress) * (1 - u) * (1 - eb);
+    const b = smootherstep(this.baitProgress) * (1 - u) * (1 - eb);
     const leanCam = Math.max(c, b * 0.78);
     const dx = this.localDeskPos.x;
     const dz = this.localDeskPos.z;
 
-    // Desk View (u = 0): framed strictly onto YOUR assigned 3D desk & open 3D book
-    // When cheating OR baiting, player visibly leans down & slightly right toward desk edge!
-    const deskEye = [
-      dx + 0.055 * leanCam,
-      DESK_TOP_Y + 0.61 - 0.075 * leanCam,
-      dz + 0.24 + 0.065 * leanCam,
-    ];
-    const baseDeskPitch = Math.atan2(-0.61, 0.22); // exact pitch toward [dx, DESK_TOP_Y, dz + 0.02]
+    const isPortraitSinglePage = aspect < 0.92 && window.innerWidth <= 720;
+    let deskEye;
+    let baseDeskPitch;
+    let portraitDeskFov;
+
+    if (isPortraitSinglePage) {
+      // Portrait phone mode: frame ONE full page (~90% width) almost top-down so chalk text is HUGE & razor-sharp!
+      const pageShiftX = lerp(-0.131, 0.131, smootherstep(this.mobilePageProgress)) * (1 - leanCam);
+      const singleFovDeg = 44.0;
+      const halfTanSingle = Math.tan(((singleFovDeg * 0.5) * Math.PI) / 180);
+      const needDistW = 0.144 / (halfTanSingle * Math.max(0.36, aspect));
+      const needDistH = 0.215 / halfTanSingle;
+      const dist = Math.max(needDistW, needDistH);
+      const camH = dist * 0.96;
+      const camZOff = dist * 0.23;
+      deskEye = [
+        dx + pageShiftX + 0.048 * leanCam,
+        DESK_TOP_Y + 0.024 + camH - 0.14 * leanCam,
+        dz + 0.02 + camZOff + 0.05 * leanCam,
+      ];
+      baseDeskPitch = Math.atan2(-camH, camZOff);
+      portraitDeskFov = singleFovDeg;
+    } else {
+      const portraitPull = aspect < 1.25 ? Math.min(0.46, (1.25 - aspect) * 0.58) : 0;
+      deskEye = [
+        dx + 0.055 * leanCam,
+        DESK_TOP_Y + 0.61 + portraitPull - 0.075 * leanCam,
+        dz + 0.24 + portraitPull * 0.36 + 0.065 * leanCam,
+      ];
+      baseDeskPitch = Math.atan2(-(0.61 + portraitPull), 0.22 + portraitPull * 0.36);
+      portraitDeskFov = aspect < 1.25 ? clamp(37 + (1.25 - aspect) * 44, 37, 74) : 37;
+    }
+
     const deskPitch = lerp(baseDeskPitch, -1.04, leanCam);
     const deskYaw = 0.07 * leanCam;
 
-    // Look-Around View (u = 1): seated eye-level at YOUR assigned seat
     const roomEye = [dx, 1.36, dz + 0.38];
 
-    const eye = [
+    const baseEye = [
       lerp(deskEye[0], roomEye[0], u),
       lerp(deskEye[1], roomEye[1], u),
       lerp(deskEye[2], roomEye[2], u),
     ];
 
-    // Интерполируем углы (yaw, pitch), а не 3D-точку цели:
-    // при возврате в учебник камера плавно поворачивается и опускается ровно с того
-    // угла головы, где её оставил игрок (даже при повороте на ±140°), без скачка!
     const curYaw = lerp(deskYaw, this.lookYaw, u);
     const curPitch = lerp(deskPitch, this.lookPitch, u);
     const cy = Math.cos(curPitch);
     const dirX = Math.sin(curYaw) * cy;
     const dirY = Math.sin(curPitch);
     const dirZ = -Math.cos(curYaw) * cy;
-    const tgt = [eye[0] + dirX, eye[1] + dirY, eye[2] + dirZ];
+    const baseTgt = [baseEye[0] + dirX * 2.8, baseEye[1] + dirY * 2.8, baseEye[2] + dirZ * 2.8];
 
-    const fovDeg = lerp(37, 54, u);
-    const proj = m4Perspective((fovDeg * Math.PI) / 180, aspect, 0.08, 35.0);
+    // End-of-game zoomed-in blackboard framing: fits 100% of the 4.9m x 1.68m board + oak frame with margin!
+    const boardFovDeg = 38.0;
+    const halfTan = Math.tan(((boardFovDeg * 0.5) * Math.PI) / 180);
+    const needDistW = 2.76 / (halfTan * Math.max(0.46, aspect));
+    const needDistH = 1.24 / halfTan;
+    const boardDist = Math.max(needDistW, needDistH);
+    const boardEye = [0.0, 1.72, -6.14 + boardDist];
+    const boardTgt = [0.0, 1.67, -6.14];
+
+    const eye = [
+      lerp(baseEye[0], boardEye[0], eb),
+      lerp(baseEye[1], boardEye[1], eb),
+      lerp(baseEye[2], boardEye[2], eb),
+    ];
+    const tgt = [
+      lerp(baseTgt[0], boardTgt[0], eb),
+      lerp(baseTgt[1], boardTgt[1], eb),
+      lerp(baseTgt[2], boardTgt[2], eb),
+    ];
+
+    const baseFov = lerp(portraitDeskFov, aspect < 1.0 ? 64 : 54, u);
+    const fovDeg = lerp(baseFov, boardFovDeg, eb);
+    const proj = m4Perspective((fovDeg * Math.PI) / 180, aspect, 0.08, 48.0);
     const view = m4LookAt(eye, tgt, [0, 1, 0]);
     const vp = m4Mul(proj, view);
     this._lastVP = vp;
@@ -1607,12 +2310,23 @@ export class ClassroomEngine {
       this._drawMeshShadow(headMesh, st.headModel);
     }
 
-    // ---- Pass 2: Main Classroom Scene ----
+    // ---- Pass 2: Outdoor Sky & Bright Sun Backdrop ----
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
-    gl.clearColor(0.32, 0.36, 0.30, 1.0);
+    gl.clearColor(0.54, 0.74, 0.92, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+
+    gl.useProgram(this.skyProg);
+    gl.uniformMatrix4fv(this.skyLoc.uVP, false, vp);
+    gl.uniform3fv(this.skyLoc.uCamPos, eye);
+    gl.uniform3fv(this.skyLoc.uSunDir, this.sunDir);
+    gl.uniform1f(this.skyLoc.uTime, t);
+    gl.bindVertexArray(this.skyMesh.vao);
+    gl.drawElements(gl.TRIANGLES, this.skyMesh.count, this.skyMesh.indexType, 0);
+
+    // ---- Pass 3: Main Classroom PBR Scene ----
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
 
@@ -1623,6 +2337,8 @@ export class ClassroomEngine {
     gl.uniform3fv(this.loc.uSunDir, this.sunDir);
     gl.uniform3fv(this.loc.uLampPos, this.deskLampWorldPos);
     gl.uniform1i(this.loc.uTex, 0);
+    gl.uniform1i(this.loc.uNormalMap, 2);
+    gl.uniform1i(this.loc.uArmMap, 3);
 
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
@@ -1632,11 +2348,17 @@ export class ClassroomEngine {
       this._drawMeshMain(item.mesh, item.model, item);
     }
 
-    // Other seats' chair backrests & closed books
+    // Other seats' chair backrests & closed books (with Oak PBR + metallic steel frames!)
     for (const mat of otherSeatMats) {
-      this._drawMeshMain(this.chairBackWoodMesh, mat, { tex: this.tex.oak, roughness: 0.72 });
-      this._drawMeshMain(this.chairBackMetalMesh, mat, { color: [0.16, 0.17, 0.19], roughness: 0.45 });
-      this._drawMeshMain(this.otherBookCoverMesh, mat, { color: [0.18, 0.028, 0.025], roughness: 0.75 });
+      this._drawMeshMain(this.chairBackWoodMesh, mat, {
+        tex: this.tex.oak,
+        normalMap: this.tex.oakNormal,
+        armMap: this.tex.oakArm,
+        normalStrength: 1.1,
+        roughness: 0.48,
+      });
+      this._drawMeshMain(this.chairBackMetalMesh, mat, { color: [0.16, 0.17, 0.20], roughness: 0.30, metallic: 0.82 });
+      this._drawMeshMain(this.otherBookCoverMesh, mat, { color: [0.18, 0.028, 0.025], roughness: 0.72 });
       this._drawMeshMain(this.otherBookPagesMesh, mat, { color: [0.90, 0.85, 0.75], roughness: 0.88 });
     }
 
@@ -1717,6 +2439,31 @@ export class ClassroomEngine {
         color: [1.0, 1.0, 1.0],
         emissive: 0.95,
       });
+    }
+
+    // ---- Pass 4: Volumetric Sunbeams (God Rays) & Floating Sunlit Dust Motes ----
+    if (eb < 0.94) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE); // clean additive light scattering
+      gl.depthMask(false);
+      gl.disable(gl.CULL_FACE);
+
+      gl.useProgram(this.godrayProg);
+      gl.uniformMatrix4fv(this.godrayLoc.uVP, false, vp);
+      gl.uniform3fv(this.godrayLoc.uCamPos, eye);
+      gl.uniform1f(this.godrayLoc.uTime, t);
+      gl.bindVertexArray(this.godrayMesh.vao);
+      gl.drawElements(gl.TRIANGLES, this.godrayMesh.count, this.godrayMesh.indexType, 0);
+
+      gl.useProgram(this.dustProg);
+      gl.uniformMatrix4fv(this.dustLoc.uVP, false, vp);
+      gl.uniform1f(this.dustLoc.uTime, t);
+      gl.bindVertexArray(this.dustVao);
+      gl.drawArrays(gl.POINTS, 0, this.dustCount);
+
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      gl.enable(gl.CULL_FACE);
     }
 
     gl.bindVertexArray(null);

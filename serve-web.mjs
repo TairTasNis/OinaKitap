@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SRC_ROOT = path.join(__dirname, "src");
+const SRC_ROOT = path.resolve(__dirname, "src");
 const PORT = Number(process.env.PORT || 4173);
 
 const MIME = {
@@ -26,14 +26,24 @@ const server = http.createServer((req, res) => {
   const rawPath = (req.url || "/").split("?")[0];
   const rel = rawPath === "/" ? "index.html" : rawPath.replace(/^\/+/, "");
   const safePath = path.normalize(path.join(SRC_ROOT, rel));
-  if (!safePath.startsWith(SRC_ROOT) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
-    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Not Found");
+
+  if (safePath.startsWith(SRC_ROOT) && fs.existsSync(safePath) && !fs.statSync(safePath).isDirectory()) {
+    const ext = path.extname(safePath).toLowerCase();
+    res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+    fs.createReadStream(safePath).pipe(res);
     return;
   }
-  const ext = path.extname(safePath).toLowerCase();
-  res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
-  fs.createReadStream(safePath).pipe(res);
+
+  // Multi-route URL fallback (/room/WQZD, /play, /solo/chemistry, /editor -> index.html)
+  const hasFileExt = /\.[a-z0-9]+$/i.test(rawPath);
+  if (!hasFileExt) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    fs.createReadStream(path.join(SRC_ROOT, "index.html")).pipe(res);
+    return;
+  }
+
+  res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+  res.end("Not Found");
 });
 
 server.listen(PORT, "0.0.0.0", () => {

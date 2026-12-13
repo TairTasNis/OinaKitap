@@ -1,10 +1,13 @@
 import { showToast } from "../shared/toast.js";
+import { t, getUiLang, onUiLangChange } from "../shared/i18n.js";
 import { sound } from "../audio/sound-engine.js";
+import { soundtrack } from "../audio/soundtrack.js";
+import { voiceover } from "../audio/voiceover.js";
 import { ClassroomEngine } from "./classroom-engine.js";
 import { QUIZ_OPTION_UV } from "./classroom-textures.js";
 import { renderChalkResultsChart } from "./chalk-chart.js";
 import { createBookReaderController } from "./book-reader.js";
-import { TOTAL_ROUNDS, getModifierById, deduplicateRoundModifiers } from "./modifiers.js";
+import { TOTAL_ROUNDS, getModifierById, deduplicateRoundModifiers, stripVowelsFromText } from "./modifiers.js";
 import {
   fetchBookContent,
   getCachedOrDefaultBook,
@@ -17,6 +20,7 @@ import {
   collectQuestionAnswers,
   createQuizSession,
 } from "./quiz-controller.js";
+import { createBotMatchController } from "./bot-ai.js";
 
 function formatTimer(seconds) {
   const s = Math.max(0, Math.ceil(seconds));
@@ -42,6 +46,7 @@ export function createGameplayController({
   onReportCaught,
   onReportBait,
   onResetQuiz,
+  onStatsChange,
   onOpenSettings,
 }) {
   const screenEl = document.getElementById("gameplay-screen");
@@ -59,13 +64,28 @@ export function createGameplayController({
   const btnBait = document.getElementById("btn-bait");
 
   const endActionsEl = document.getElementById("gameplay-end-actions");
+  const btnToggleEndCamera = document.getElementById("btn-toggle-end-camera");
   const btnOpenMatchReview = document.getElementById("btn-open-match-review");
   const btnOpenFullBook = document.getElementById("btn-open-full-book");
   const btnEndExit = document.getElementById("btn-end-exit");
 
   const bonusBadgeEl = document.getElementById("gameplay-bonus-badge");
+  const btnMobilePage = document.getElementById("btn-mobile-page");
+  const factTapHintEl = document.getElementById("gameplay-fact-tap-hint");
+  const factZoomEl = document.getElementById("gameplay-fact-zoom");
+  const factZoomBackdrop = document.getElementById("fact-zoom-backdrop");
+  const btnFactZoomClose = document.getElementById("btn-fact-zoom-close");
+  const factZoomBookEl = document.getElementById("fact-zoom-book");
+  const factZoomTitleEl = document.getElementById("fact-zoom-title");
+  const factZoomSubtitleEl = document.getElementById("fact-zoom-subtitle");
+  const factZoomTextEl = document.getElementById("fact-zoom-text");
+  const factZoomCoffeeEl = document.getElementById("fact-zoom-coffee");
+  const factZoomTimerEl = document.getElementById("fact-zoom-timer");
+  const factZoomTimerValEl = document.getElementById("fact-zoom-timer-val");
+  const factZoomTimerBarEl = document.getElementById("fact-zoom-timer-bar");
   const lookHintEl = document.getElementById("gameplay-look-hint");
   const nameTagsHost = document.getElementById("gameplay-name-tags");
+  const chalkTooltipEl = document.getElementById("chalk-head-tooltip");
   const flashlightEl = document.getElementById("gameplay-flashlight");
 
   const quizOptButtons = [0, 1, 2, 3].map((i) => document.getElementById(`btn-quiz-opt-${i}`));
@@ -96,6 +116,7 @@ export function createGameplayController({
   let cheating = false;
   let baiting = false;
   let pauseMenuOpen = false;
+  let factZoomOpen = false;
   let revealVisible = false;
   let rafId = 0;
   let lastTs = 0;
@@ -103,6 +124,8 @@ export function createGameplayController({
 
   let latestPlayersList = [];
   let currentSelfId = null;
+  let botController = null;
+  let mobilePageSide = "left"; // 'left' | 'right' for portrait phone focus!
 
   // 7-round match state
   let currentBook = null;
@@ -113,6 +136,18 @@ export function createGameplayController({
   let cumulativeHiddenScore = 0;
   let totalCorrectAnswers = 0;
   let totalQuestionsAsked = 0;
+  let endBoardFocused = false;
+  let localMatchStats = { cheats: 0, snitches: 0, falseAlarms: 0, caught: 0, baits: 0 };
+  let lastClassicVoAt = 0;
+  let hurryVoSpokenRound = -1;
+
+  function maybeSpeakClassicCue(clipId, force = false) {
+    const now = performance.now();
+    if (!force && now - lastClassicVoAt < 4800) return;
+    lastClassicVoAt = now;
+    voiceover.speakClip(clipId);
+  }
+  let localAnswersMap = {};
 
   // Catch-cheater & bait tracking
   const caughtThisQuestion = new Set();
@@ -183,7 +218,166 @@ export function createGameplayController({
   }
 
   function isCheatDisabled() {
+    if (matchSchedule?.settings?.allowCheating === false) return true;
     return activeModifier?.id === "no_cheat";
+  }
+
+  function hideChalkTooltip() {
+    if (!chalkTooltipEl) return;
+    chalkTooltipEl.classList.add("hidden");
+  }
+
+  function showChalkTooltip(hit) {
+    if (!chalkTooltipEl || !hit) {
+      hideChalkTooltip();
+      return;
+    }
+    const col = hit.player?.color || "#f4f2e6";
+    chalkTooltipEl.innerHTML = "";
+    const row = document.createElement("div");
+    row.className = "chalk-tooltip-head";
+    const dot = document.createElement("span");
+    dot.className = "chalk-tooltip-dot";
+    dot.style.backgroundColor = col;
+    const title = document.createElement("span");
+    title.className = "chalk-tooltip-title";
+    title.textContent = hit.title || hit.player?.name || "Игрок";
+    row.appendChild(dot);
+    row.appendChild(title);
+    chalkTooltipEl.appendChild(row);
+
+    if (hit.subtitle) {
+      const sub = document.createElement("div");
+      sub.className = "chalk-tooltip-sub";
+      sub.textContent = hit.subtitle;
+      chalkTooltipEl.appendChild(sub);
+    }
+    if (hit.detail) {
+      const det = document.createElement("div");
+      det.className = "chalk-tooltip-detail";
+      det.textContent = hit.detail;
+      chalkTooltipEl.appendChild(det);
+    }
+
+    const clampedX = Math.max(110, Math.min(window.innerWidth - 110, hit.screenX));
+    const clampedY = Math.max(76, Math.min(window.innerHeight - 90, hit.screenY - 10));
+    chalkTooltipEl.style.left = `${clampedX.toFixed(1)}px`;
+    chalkTooltipEl.style.top = `${clampedY.toFixed(1)}px`;
+    chalkTooltipEl.classList.remove("hidden");
+  }
+
+  function buildEndMatchBoardStats() {
+    const selfFallback = getSelfFallbackInfo();
+    const participants =
+      Array.isArray(latestPlayersList) && latestPlayersList.length > 0
+        ? latestPlayersList.filter(Boolean)
+        : [selfFallback];
+
+    let totalCorrect = 0;
+    let totalPossible = 0;
+    let totalCheats = 0;
+    let totalSnitches = 0;
+    let totalFalseAlarms = 0;
+    let totalBaits = 0;
+    let totalCaught = 0;
+
+    const playerTotals = new Map();
+    for (const p of participants) {
+      const isSelf = p.id === selfFallback.id;
+      const pStats = isSelf ? localMatchStats : p.stats || {};
+      totalCheats += Number(pStats.cheats) || 0;
+      totalSnitches += Number(pStats.snitches) || 0;
+      totalFalseAlarms += Number(pStats.falseAlarms) || 0;
+      totalBaits += Number(pStats.baits) || 0;
+      totalCaught += Number(pStats.caught) || 0;
+      playerTotals.set(p.id, {
+        id: p.id,
+        name: p.name || "Игрок",
+        color: p.color || "#c43e3a",
+        shape: p.shape || "circle",
+        score: isSelf ? Math.round(cumulativeVisibleScore) : Math.round(Number(p.score) || 0),
+        cheats: Number(pStats.cheats) || 0,
+        snitches: Number(pStats.snitches) || 0,
+        correct: 0,
+        possible: 0,
+      });
+    }
+
+    const roundsData = playedRoundsHistory.map((r) => {
+      const qs = Array.isArray(r.questions) ? r.questions : [];
+      const correctPlayers = [];
+      let roundCorrectTotal = 0;
+      let roundPossibleTotal = 0;
+
+      for (const p of participants) {
+        const isSelf = p.id === selfFallback.id;
+        let pCorrect = 0;
+        for (let qi = 0; qi < qs.length; qi++) {
+          const key = `r${r.roundNumber}_q${qi}`;
+          const remoteAns = p.answers?.[key];
+          let optIdx = null;
+          if (isSelf && localAnswersMap[key] !== undefined) {
+            optIdx = localAnswersMap[key];
+          } else if (remoteAns && typeof remoteAns.optionIndex === "number") {
+            optIdx = remoteAns.optionIndex;
+          }
+          roundPossibleTotal += 1;
+          const pt = playerTotals.get(p.id);
+          if (pt) pt.possible += 1;
+          if (optIdx === qs[qi].correctIndex) {
+            pCorrect += 1;
+            roundCorrectTotal += 1;
+            if (pt) pt.correct += 1;
+          }
+        }
+        if (pCorrect > 0) {
+          correctPlayers.push({
+            id: p.id,
+            name: p.name || "Игрок",
+            color: p.color || "#c43e3a",
+            shape: p.shape || "circle",
+            correctCount: pCorrect,
+            totalCount: qs.length,
+          });
+        }
+      }
+
+      totalCorrect += roundCorrectTotal;
+      totalPossible += roundPossibleTotal;
+      const accuracyPct = roundPossibleTotal > 0 ? Math.round((roundCorrectTotal / roundPossibleTotal) * 100) : 0;
+
+      return {
+        roundNumber: r.roundNumber,
+        factNumber: r.factNumber,
+        factTitle: r.factTitle || `Факт №${r.factNumber}`,
+        modifierName: r.modifier?.name || null,
+        correctPlayers,
+        accuracyPct,
+      };
+    });
+
+    const leaderboard = Array.from(playerTotals.values())
+      .map((p) => ({
+        ...p,
+        accuracy: p.possible > 0 ? Math.round((p.correct / p.possible) * 100) : 0,
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    const avgAccuracy = totalPossible > 0 ? Math.round((totalCorrect / totalPossible) * 100) : 0;
+
+    return {
+      bookTitle: currentBook?.title || "Интересные факты: Химия",
+      rounds: roundsData,
+      leaderboard,
+      avgAccuracy,
+      totalCorrect,
+      totalPossible,
+      totalCheats,
+      totalSnitches,
+      totalFalseAlarms,
+      totalBaits,
+      totalCaught,
+    };
   }
 
   function isLightsOutActive() {
@@ -209,7 +403,7 @@ export function createGameplayController({
     if (remoteSelf) return remoteSelf;
     return {
       id: currentSelfId || "local_self",
-      name: savedNick || "Вы",
+      name: savedNick || (getUiLang() === "en" ? "You" : "Вы"),
       color: "#c43e3a",
       shape: "circle",
     };
@@ -262,17 +456,20 @@ export function createGameplayController({
 
   function syncChalkboard() {
     if (!engine) return;
+    const en = getUiLang() === "en";
     let stageLabel = "";
     if (roundPhase === "countdown") {
-      stageLabel = "Подготовка к чтению";
+      stageLabel = en ? "Get ready to read" : "Подготовка к чтению";
     } else if (roundPhase === "reading") {
-      stageLabel = "Чтение факта";
+      stageLabel = en ? "Reading the fact" : "Чтение факта";
     } else if (roundPhase === "quiz" && quizSession) {
-      stageLabel = `Тест · Вопрос ${quizSession.getIndex() + 1} / ${quizSession.getTotal()}`;
+      stageLabel = en
+        ? `Quiz · Q ${quizSession.getIndex() + 1} / ${quizSession.getTotal()}`
+        : `Тест · Вопрос ${quizSession.getIndex() + 1} / ${quizSession.getTotal()}`;
     } else if (roundPhase === "round_complete") {
-      stageLabel = "Раунд завершён";
+      stageLabel = en ? "Round complete" : "Раунд завершён";
     } else if (roundPhase === "quiz_results") {
-      stageLabel = "Финал игры";
+      stageLabel = en ? "Match Finale" : "Финал игры";
     }
     const modNames = activeModifier ? [activeModifier.name] : [];
     engine.updateChalkboard({
@@ -288,8 +485,8 @@ export function createGameplayController({
       roundPillEl.classList.toggle("hidden", !active);
       roundPillEl.textContent =
         roundPhase === "quiz_results"
-          ? `Итоги (${totalRounds} раундов)`
-          : `Раунд ${roundNumber} / ${totalRounds}`;
+          ? t("hud.results", { total: totalRounds })
+          : t("hud.round", { n: roundNumber, total: totalRounds });
     }
     if (modifierPillEl) {
       const showMod = Boolean(active && activeModifier && roundPhase !== "quiz_results");
@@ -306,24 +503,95 @@ export function createGameplayController({
     if (bonusBadgeEl) {
       bonusBadgeEl.classList.toggle("hidden", !hasBonus);
       if (hasBonus) {
-        bonusBadgeEl.textContent = `⚡ ×${mult} очки за ответ`;
+        bonusBadgeEl.textContent = t("hud.bonusPts", { mult });
       }
     }
+  }
+
+  function isCompactMobile() {
+    return (
+      document.body.classList.contains("is-mobile-device") ||
+      window.innerWidth <= 960 ||
+      window.innerHeight <= 560 ||
+      Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches)
+    );
+  }
+
+  function syncFactTapHint() {
+    if (!factTapHintEl) return;
+    factTapHintEl.textContent = t("hud.tapFactZoom");
+    const show =
+      active &&
+      roundPhase === "reading" &&
+      !lookingAround &&
+      !factZoomOpen &&
+      !pauseMenuOpen &&
+      !isPortraitPhone();
+    factTapHintEl.classList.toggle("hidden", !show);
+  }
+
+  function openFactZoom() {
+    if (!active || roundPhase !== "reading" || !currentRound || lookingAround || pauseMenuOpen) return;
+    if (!factZoomEl) return;
+    factZoomOpen = true;
+    if (factZoomBookEl) factZoomBookEl.textContent = currentRound.bookTitle || "";
+    if (factZoomTitleEl) factZoomTitleEl.textContent = t("hud.factTitle", { n: currentRound.factNumber });
+    const fzTimerLbl = factZoomEl.querySelector(".fact-zoom-timer-label");
+    if (fzTimerLbl) fzTimerLbl.textContent = t("hud.reading");
+    const fzFooter = factZoomEl.querySelector(".fact-zoom-footer");
+    if (fzFooter) fzFooter.textContent = t("hud.factZoomCloseHint");
+    if (factZoomSubtitleEl) {
+      factZoomSubtitleEl.textContent = currentRound.factTitle || "";
+      factZoomSubtitleEl.classList.toggle("hidden", !currentRound.factTitle);
+    }
+    if (factZoomTextEl) {
+      const txt =
+        currentRound.modifierId === "no_vowels"
+          ? stripVowelsFromText(currentRound.factText || "")
+          : currentRound.factText || "";
+      factZoomTextEl.textContent = txt;
+    }
+    if (factZoomCoffeeEl) {
+      factZoomCoffeeEl.classList.toggle("hidden", currentRound.modifierId !== "coffee_stain");
+    }
+    const remSec = Math.max(0, (readingEndsAtMs - performance.now()) / 1000);
+    if (factZoomTimerValEl) factZoomTimerValEl.textContent = formatTimer(Math.ceil(remSec));
+    if (factZoomTimerBarEl) {
+      const pct = Math.max(0, Math.min(100, (remSec / readingTotalSec) * 100));
+      factZoomTimerBarEl.style.width = `${pct.toFixed(1)}%`;
+    }
+    if (factZoomTimerEl) factZoomTimerEl.classList.toggle("fact-zoom-timer--urgent", Math.ceil(remSec) <= 5);
+    factZoomEl.classList.remove("hidden");
+    syncFactTapHint();
+    sound.playUiClick();
+  }
+
+  function closeFactZoom(silent = false) {
+    if (!factZoomOpen) return;
+    factZoomOpen = false;
+    factZoomEl?.classList.add("hidden");
+    syncFactTapHint();
+    if (!silent) sound.playUiBack();
   }
 
   function syncLookHint() {
     if (!lookHintEl) return;
     const pen = quizSession ? quizSession.getFalseAlarmPenalty() : 20;
     const multLbl = activeModifier?.id === "double_snitch" ? "×4" : "×2";
+    const compact = isCompactMobile();
     lookHintEl.textContent =
       roundPhase === "quiz"
-        ? `Зажмите мышь или A/D · Клик по списывающему: ${multLbl} / ложная тревога: −${pen}`
-        : "Зажмите мышь или клавиши A/D, чтобы осмотреть класс";
+        ? compact
+          ? t("hud.lookHintQuizMobile", { mult: multLbl, pen })
+          : t("hud.lookHintQuiz", { mult: multLbl, pen })
+        : compact
+        ? t("hud.lookHintReadMobile")
+        : t("hud.lookHintRead");
     lookHintEl.classList.toggle("gameplay-look-hint--visible", lookingAround);
   }
 
   function emitLook(force = false) {
-    if (!active || !engine || !onLookChange) return;
+    if (!active || !engine) return;
     const now = performance.now();
     const state = engine.getHeadLookState();
     const changed =
@@ -343,7 +611,12 @@ export function createGameplayController({
     lastSentLooking = state.lookingAround;
     lastSentCheating = state.cheating;
     lastSentBaiting = state.baiting;
-    onLookChange(state);
+    if (active && engine && onLookChange) {
+      onLookChange(state);
+    }
+    if (botController) {
+      botController.setSelfState({ look: state });
+    }
   }
 
   function cancelLookHold() {
@@ -380,16 +653,24 @@ export function createGameplayController({
     cancelCheatHold();
     const showBar = active && roundPhase === "quiz" && !lookingAround && !revealVisible;
     bottomActionsEl.classList.toggle("hidden", !showBar);
+    syncMobilePageButton();
 
     const cheatBlocked = isCheatDisabled();
     btnCheat.classList.toggle("gameplay-btn--disabled", cheatBlocked);
     btnCheat.classList.toggle("gameplay-btn--cheat-active", cheating);
     btnCheat.setAttribute("aria-pressed", cheating ? "true" : "false");
+    const compact = isCompactMobile();
     const label = cheatBlocked
-      ? "🚫 Списать нельзя"
+      ? compact
+        ? t("hud.cheatDisabledCompact")
+        : t("hud.cheatDisabled")
       : cheating
-      ? "↓ Убрать шпаргалку"
-      : "📝 Списать (зажмите)";
+      ? compact
+        ? t("hud.cheatCloseCompact")
+        : t("hud.cheatClose")
+      : compact
+      ? t("hud.cheatCompact")
+      : t("hud.cheat");
     if (btnCheatLabel) btnCheatLabel.textContent = label;
     else btnCheat.textContent = label;
 
@@ -398,15 +679,49 @@ export function createGameplayController({
     btnBait.classList.toggle("hidden", !showBait);
     btnBait.classList.toggle("gameplay-btn--bait-active", baiting);
     btnBait.setAttribute("aria-pressed", baiting ? "true" : "false");
-    btnBait.textContent = baiting ? "🎭 Отменить байт" : "🎭 Байт";
+    btnBait.textContent = baiting ? (compact ? t("hud.baitStopCompact") : t("hud.baitStop")) : t("hud.bait");
+  }
+
+  function isPortraitPhone() {
+    return window.innerWidth <= 720 && window.innerWidth / Math.max(1, window.innerHeight) < 0.92;
+  }
+
+  function setMobilePageSide(side, instant = false) {
+    mobilePageSide = side === "right" ? "right" : "left";
+    if (engine) engine.setMobilePageFocus(mobilePageSide, instant);
+    syncMobilePageButton();
+    syncQuizHotspots();
+  }
+
+  function syncMobilePageButton() {
+    if (!btnMobilePage) return;
+    const show =
+      active &&
+      isPortraitPhone() &&
+      !lookingAround &&
+      !endBoardFocused &&
+      !revealVisible &&
+      (roundPhase === "reading" || roundPhase === "quiz" || roundPhase === "quiz_results");
+    btnMobilePage.classList.toggle("hidden", !show);
+    if (show) {
+      if (roundPhase === "quiz") {
+        btnMobilePage.textContent = mobilePageSide === "left" ? t("hud.leaderboard") : t("hud.toQuestion");
+      } else {
+        btnMobilePage.textContent = mobilePageSide === "left" ? t("hud.page2") : t("hud.page1");
+      }
+    }
   }
 
   function syncEndActions() {
     const showEnd = active && roundPhase === "quiz_results";
     endActionsEl.classList.toggle("hidden", !showEnd);
+    btnLookAround.classList.toggle("hidden", showEnd && endBoardFocused);
     if (showEnd) {
-      btnOpenMatchReview.textContent = `📚 Факты этой игры (${playedRoundsHistory.length})`;
-      btnOpenFullBook.textContent = `📖 Открыть всю книгу (${currentBook?.facts?.length || 25})`;
+      if (btnToggleEndCamera) {
+        btnToggleEndCamera.textContent = endBoardFocused ? t("hud.endBook") : t("hud.endBoard");
+      }
+      btnOpenMatchReview.textContent = t("hud.matchFacts", { n: playedRoundsHistory.length });
+      btnOpenFullBook.textContent = t("hud.openFullBook", { n: currentBook?.facts?.length || 25 });
     }
   }
 
@@ -421,8 +736,11 @@ export function createGameplayController({
       ensureEngine().setBaiting(false);
     }
     cheating = next;
-    if (cheating && quizSession) {
-      quizSession.markCheated();
+    if (cheating) {
+      localMatchStats.cheats += 1;
+      onStatsChange?.(localMatchStats);
+      botController?.setSelfState({ stats: localMatchStats });
+      if (quizSession) quizSession.markCheated();
     }
     ensureEngine().setCheating(cheating);
     if (playSfx) {
@@ -452,7 +770,7 @@ export function createGameplayController({
     ensureEngine().setBaiting(baiting);
     sound.playUiClick();
     if (baiting) {
-      showToast("Вы притворяетесь, что списываете! Если соперник клюнет — получите +50 очков", 2600);
+      showToast(t("hud.baitToast"), 2600);
     }
     syncBottomQuizActions();
     emitLook(true);
@@ -462,11 +780,18 @@ export function createGameplayController({
     cancelLookHold();
     const disabled = isLookDisabled();
     btnLookAround.classList.toggle("gameplay-btn--disabled", disabled && !lookingAround);
+    const compact = isCompactMobile();
     const labelText = disabled
-      ? "🚫 Осмотр отключён"
+      ? compact
+        ? t("hud.lookDisabledCompact")
+        : t("hud.lookDisabled")
       : lookingAround
-      ? "↓ К книге (Пробел)"
-      : "👁 Осмотреться (зажмите / Пробел)";
+      ? compact
+        ? t("hud.backToBookCompact")
+        : t("hud.backToBook")
+      : compact
+      ? t("hud.lookCompact")
+      : t("hud.look");
     if (btnLookLabel) btnLookLabel.textContent = labelText;
     else btnLookAround.textContent = labelText;
 
@@ -499,6 +824,7 @@ export function createGameplayController({
     const next = Boolean(flag) && !isLookDisabled();
     lookingAround = next;
     if (lookingAround) {
+      closeFactZoom(true);
       if (cheating) {
         cheating = false;
         ensureEngine().setCheating(false);
@@ -540,8 +866,8 @@ export function createGameplayController({
     if (countdownSubEl) {
       const totalRounds = matchSchedule?.totalRounds || TOTAL_ROUNDS;
       countdownSubEl.textContent = activeModifier
-        ? `Раунд ${roundNumber}/${totalRounds} · ✦ ${activeModifier.name}`
-        : `Раунд ${roundNumber}/${totalRounds} · Приготовьтесь читать…`;
+        ? `${t("hud.round", { n: roundNumber, total: totalRounds })} · ✦ ${activeModifier.name}`
+        : t("hud.countdownPrepare", { n: roundNumber, total: totalRounds });
     }
     countdownNumEl.classList.remove("gameplay-countdown-num--pop");
     void countdownNumEl.offsetWidth;
@@ -559,7 +885,7 @@ export function createGameplayController({
     }
 
     currentRoundIdx = idx;
-    const resolved = resolveRoundFromPlan(currentBook, plan);
+    const resolved = resolveRoundFromPlan(currentBook, plan, matchSchedule?.settings || null);
     currentRound = resolved;
     roundNumber = resolved.roundNumber;
     activeModifier = resolved.modifier || null;
@@ -575,13 +901,29 @@ export function createGameplayController({
     if (lookingAround) setLookAround(false);
     if (cheating) setCheating(false, false);
     if (baiting) setBaiting(false);
+    closeFactZoom(true);
+    endBoardFocused = false;
+    if (engine) {
+      engine.endBoardTarget = 0;
+      engine.endBoardProgress = 0;
+    }
+    closeFactZoom(true);
+    hideChalkTooltip();
+    btnLookAround.classList.remove("hidden");
     hideAnswersReveal();
+    if (factTapHintEl) factTapHintEl.classList.add("hidden");
+    soundtrack.setMood("menu", { delaySec: 1.7 });
 
     roundPhase = "countdown";
     timerEl.classList.add("hidden");
     phaseBannerEl.classList.add("hidden");
 
     const eng = ensureEngine();
+    setMobilePageSide("left", true);
+    botController?.startRound({
+      modifierId: activeModifier?.id || null,
+      allowCheating: matchSchedule?.settings?.allowCheating !== false,
+    });
     eng.updateNotebookPages({
       phase: "countdown",
       bookTitle: resolved.bookTitle,
@@ -621,10 +963,25 @@ export function createGameplayController({
     sound.playCountdownGo();
     countdownEl.classList.add("hidden");
     phaseBannerEl.classList.add("hidden");
+    endBoardFocused = false;
+    if (engine) {
+      engine.endBoardTarget = 0;
+      engine.endBoardProgress = 0;
+    }
+    closeFactZoom(true);
+    hideChalkTooltip();
+    btnLookAround.classList.remove("hidden");
     hideAnswersReveal();
+    if (factTapHintEl) factTapHintEl.classList.add("hidden");
+    soundtrack.setMood("menu", { delaySec: 1.7 });
     syncBonusBadge();
 
     const eng = ensureEngine();
+    setMobilePageSide("left", true);
+    botController?.startRound({
+      modifierId: activeModifier?.id || null,
+      allowCheating: matchSchedule?.settings?.allowCheating !== false,
+    });
     eng.updateNotebookPages({
       phase: "reading",
       bookTitle: round.bookTitle,
@@ -640,9 +997,10 @@ export function createGameplayController({
     readingTotalSec = Math.max(3, round.readingDurationSec || 18);
     readingEndsAtMs = performance.now() + readingTotalSec * 1000;
     lastDisplayedSec = -1;
+    soundtrack.setMood("reading");
 
     timerEl.classList.remove("hidden", "gameplay-timer--urgent");
-    if (timerLabelEl) timerLabelEl.textContent = "Чтение";
+    if (timerLabelEl) timerLabelEl.textContent = t("hud.reading");
     timerValueEl.textContent = formatTimer(readingTotalSec);
     timerBarEl.style.width = "100%";
 
@@ -652,14 +1010,17 @@ export function createGameplayController({
     syncBottomQuizActions();
     syncFlashlightOverlay();
     syncQuizHotspots();
+    syncFactTapHint();
   }
 
   function beginQuizPhase() {
     if (!active || roundPhase === "quiz") return;
+    closeFactZoom(true);
     const questions = currentRound?.questions || [];
     quizSession = createQuizSession(questions, {
       roundNumber,
       modifierId: activeModifier?.id || null,
+      doubleAnswerTime: Boolean(matchSchedule?.settings?.doubleAnswerTime),
       initialVisibleScore: cumulativeVisibleScore,
     });
     caughtThisQuestion.clear();
@@ -673,12 +1034,33 @@ export function createGameplayController({
     roundPhase = "quiz";
     countdownEl.classList.add("hidden");
     phaseBannerEl.classList.add("hidden");
+    endBoardFocused = false;
+    if (engine) {
+      engine.endBoardTarget = 0;
+      engine.endBoardProgress = 0;
+    }
+    closeFactZoom(true);
+    hideChalkTooltip();
+    btnLookAround.classList.remove("hidden");
     hideAnswersReveal();
+    if (factTapHintEl) factTapHintEl.classList.add("hidden");
     lastDisplayedSec = -1;
 
     const qSec = quizSession.getQuestionDurationSec();
+    setMobilePageSide("left", true);
+    soundtrack.setMood("quiz");
+    if (quizSession.getQuestion()?.isTrap) {
+      maybeSpeakClassicCue("react_07");
+    }
+    botController?.startQuestion({
+      question: quizSession.getQuestion(),
+      answerKey: quizSession.getAnswerKey(),
+      durationSec: qSec,
+      modifierId: activeModifier?.id || null,
+      allowCheating: matchSchedule?.settings?.allowCheating !== false,
+    });
     timerEl.classList.remove("hidden", "gameplay-timer--urgent");
-    if (timerLabelEl) timerLabelEl.textContent = `Вопрос 1/${quizSession.getTotal()}`;
+    if (timerLabelEl) timerLabelEl.textContent = t("hud.question", { n: 1, total: quizSession.getTotal() });
     timerValueEl.textContent = formatTimer(qSec);
     timerBarEl.style.width = "100%";
 
@@ -713,9 +1095,14 @@ export function createGameplayController({
         return;
       }
       caughtThisQuestion.add(hit.id);
+      localMatchStats.snitches += 1;
+      onStatsChange?.(localMatchStats);
+      botController?.setSelfState({ stats: localMatchStats });
       const { granted, mult } = quizSession.grantSnitchBonus();
-      onReportCaught?.(hit.id);
+      if (botController) botController.handlePlayerCaughtBot(hit.id);
+      else onReportCaught?.(hit.id);
       sound.playCatchSuccess();
+      maybeSpeakClassicCue("react_01");
       syncBonusBadge();
       if (granted) {
         showToast(`Спалили ${hit.name} на списывании! ×${mult} очки за ответ!`, 3200);
@@ -732,6 +1119,9 @@ export function createGameplayController({
     falseAlarmCooldown.set(hit.id, now);
 
     const { penalty, visibleScore } = quizSession.applyFalseAlarmPenalty();
+    localMatchStats.falseAlarms += 1;
+    onStatsChange?.(localMatchStats);
+    botController?.setSelfState({ stats: localMatchStats, score: visibleScore });
     cumulativeVisibleScore = visibleScore;
     if (activeModifier?.id !== "mystery_bag") {
       onScoreChange?.(visibleScore);
@@ -740,8 +1130,9 @@ export function createGameplayController({
     refreshQuizNotebook();
 
     if (hit.isBaiting) {
-      // Соперник развёл нас на байт — начисляем ему бонус через Firebase!
-      onReportBait?.(hit.id);
+      // Соперник развёл нас на байт — начисляем ему бонус!
+      if (botController) botController.handlePlayerBaitedByBot(hit.id);
+      else onReportBait?.(hit.id);
       showToast(`Попались на байт ${hit.name}! −${penalty} очков`, 3000);
     } else {
       showToast(`Ложная тревога (${hit.name} не списывал)! −${penalty} очков`, 2800);
@@ -761,6 +1152,8 @@ export function createGameplayController({
     if (activeModifier?.id !== "mystery_bag") {
       onScoreChange?.(cumulativeVisibleScore);
     }
+    botController?.setSelfState({ score: cumulativeVisibleScore });
+    botController?.finishRound(quizSession ? quizSession.getTotal() : 3);
     if (streakBonus > 0) {
       sound.playCatchSuccess();
       showToast(`Модификатор «Серия»: все ответы верны без списывания! +${streakBonus} очков!`, 3200);
@@ -792,7 +1185,9 @@ export function createGameplayController({
     );
 
     if (quizAdvanceTimerId) clearTimeout(quizAdvanceTimerId);
-    quizAdvanceTimerId = setTimeout(() => {
+    quizAdvanceTimerId = setTimeout(async () => {
+      await voiceover.waitUntilFinished(220);
+      if (seq !== sessionSeq || !active) return;
       startRoundByIndex(currentRoundIdx + 1, seq);
     }, 2400);
   }
@@ -812,10 +1207,12 @@ export function createGameplayController({
     const res = quizSession.revealResults();
     if (res) {
       cumulativeVisibleScore = res.visibleScore;
+      botController?.setSelfState({ score: res.visibleScore });
       if (activeModifier?.id !== "mystery_bag") {
         onScoreChange?.(res.visibleScore);
       }
     }
+    botController?.finishQuestionReveal();
 
     if (cheating) {
       cheating = false;
@@ -829,8 +1226,13 @@ export function createGameplayController({
     }
 
     sound.playRevealChart();
-    if (res?.isCorrect) sound.playCorrectAnswer();
-    else sound.playWrongAnswer();
+    if (res?.isCorrect) {
+      sound.playCorrectAnswer();
+      if (Math.random() < 0.48) maybeSpeakClassicCue("truth_02");
+    } else {
+      sound.playWrongAnswer();
+      if (Math.random() < 0.35) maybeSpeakClassicCue("truth_05");
+    }
 
     const stats = getCurrentAnswerStats();
     refreshQuizNotebook();
@@ -841,9 +1243,19 @@ export function createGameplayController({
 
     const seq = sessionSeq;
     if (quizAdvanceTimerId) clearTimeout(quizAdvanceTimerId);
-    quizAdvanceTimerId = setTimeout(() => {
+    quizAdvanceTimerId = setTimeout(async () => {
+      await voiceover.waitUntilFinished(220);
       if (seq !== sessionSeq || !active || !quizSession) return;
-      hideAnswersReveal();
+      endBoardFocused = false;
+    if (engine) {
+      engine.endBoardTarget = 0;
+      engine.endBoardProgress = 0;
+    }
+    closeFactZoom(true);
+    hideChalkTooltip();
+    btnLookAround.classList.remove("hidden");
+    hideAnswersReveal();
+    if (factTapHintEl) factTapHintEl.classList.add("hidden");
       caughtThisQuestion.clear();
       falseAlarmCooldown.clear();
 
@@ -855,8 +1267,19 @@ export function createGameplayController({
 
       lastDisplayedSec = -1;
       const qSec = quizSession.getQuestionDurationSec();
+      setMobilePageSide("left");
+      if (quizSession.getQuestion()?.isTrap) {
+        maybeSpeakClassicCue("react_07");
+      }
+      botController?.startQuestion({
+        question: quizSession.getQuestion(),
+        answerKey: quizSession.getAnswerKey(),
+        durationSec: qSec,
+        modifierId: activeModifier?.id || null,
+        allowCheating: matchSchedule?.settings?.allowCheating !== false,
+      });
       if (timerLabelEl) {
-        timerLabelEl.textContent = `Вопрос ${quizSession.getIndex() + 1}/${quizSession.getTotal()}`;
+        timerLabelEl.textContent = t("hud.question", { n: quizSession.getIndex() + 1, total: quizSession.getTotal() });
       }
       timerEl.classList.remove("hidden", "gameplay-timer--urgent");
       timerValueEl.textContent = formatTimer(qSec);
@@ -886,7 +1309,17 @@ export function createGameplayController({
   function enterMatchFinishedPhase(withFlip = true) {
     if (!active) return;
     roundPhase = "quiz_results";
+    endBoardFocused = false;
+    if (engine) {
+      engine.endBoardTarget = 0;
+      engine.endBoardProgress = 0;
+    }
+    closeFactZoom(true);
+    hideChalkTooltip();
+    btnLookAround.classList.remove("hidden");
     hideAnswersReveal();
+    if (factTapHintEl) factTapHintEl.classList.add("hidden");
+    soundtrack.setMood("menu", { delaySec: 1.7 });
     if (cheating) {
       cheating = false;
       ensureEngine().setCheating(false);
@@ -908,11 +1341,17 @@ export function createGameplayController({
       onScoreChange?.(cumulativeVisibleScore);
       showToast(`Раскрыт «Кот в мешке»: ${revealedMysteryBonus > 0 ? "+" : ""}${revealedMysteryBonus} очков!`, 3600);
     }
+    botController?.setSelfState({ score: cumulativeVisibleScore });
+    botController?.revealMysteryScoresAtEnd();
     quizSession = null;
+
+    const eng = ensureEngine();
+    endBoardFocused = true;
+    eng.updateChalkboardEndStats(buildEndMatchBoardStats());
+    eng.setEndBoardFocus(true);
 
     timerEl.classList.add("hidden");
     phaseBannerEl.classList.add("hidden");
-    syncChalkboard();
     syncRoundAndModifierHud();
     syncBonusBadge();
     syncLookButton();
@@ -922,6 +1361,7 @@ export function createGameplayController({
     syncQuizHotspots();
 
     sound.playRoundEnd();
+    maybeSpeakClassicCue(Math.random() < 0.5 ? "finale_01" : "finale_02", true);
     const opts = buildQuizSpreadOpts({
       phase: "quiz_results",
       selfScore: cumulativeVisibleScore,
@@ -932,9 +1372,9 @@ export function createGameplayController({
     });
     if (withFlip) {
       sound.playPageFlip();
-      ensureEngine().triggerPageFlip(opts);
+      eng.triggerPageFlip(opts);
     } else {
-      ensureEngine().updateNotebookPages(opts);
+      eng.updateNotebookPages(opts);
     }
   }
 
@@ -951,6 +1391,12 @@ export function createGameplayController({
     if (!locked) return;
 
     sound.playOptionSelect();
+    localAnswersMap[locked.answerKey] = locked.optionIndex;
+    botController?.setSelfState({
+      answerKey: locked.answerKey,
+      optionIndex: locked.optionIndex,
+      earnedPoints: locked.earnedPoints,
+    });
     onSubmitAnswer?.(locked.answerKey, locked.optionIndex, locked.earnedPoints);
     refreshQuizNotebook();
     syncQuizHotspots();
@@ -966,9 +1412,16 @@ export function createGameplayController({
         lastDisplayedSec = ceilSec;
         timerValueEl.textContent = formatTimer(ceilSec);
         timerEl.classList.toggle("gameplay-timer--urgent", ceilSec <= 5);
+        if (factZoomOpen && factZoomTimerValEl) {
+          factZoomTimerValEl.textContent = formatTimer(ceilSec);
+          factZoomTimerEl?.classList.toggle("fact-zoom-timer--urgent", ceilSec <= 5);
+        }
       }
       const pct = Math.max(0, Math.min(100, (remSec / readingTotalSec) * 100));
       timerBarEl.style.width = `${pct.toFixed(1)}%`;
+      if (factZoomOpen && factZoomTimerBarEl) {
+        factZoomTimerBarEl.style.width = `${pct.toFixed(1)}%`;
+      }
 
       if (remMs <= 0) {
         beginQuizPhase();
@@ -983,6 +1436,10 @@ export function createGameplayController({
       if (ceilSec !== lastDisplayedSec) {
         lastDisplayedSec = ceilSec;
         timerValueEl.textContent = formatTimer(ceilSec);
+        if (ceilSec === 5 && !quizSession.hasLocalAnswered() && hurryVoSpokenRound !== roundNumber) {
+          hurryVoSpokenRound = roundNumber;
+          maybeSpeakClassicCue("hurry_02");
+        }
         timerEl.classList.toggle("gameplay-timer--urgent", ceilSec <= 4);
       }
       const pct = Math.max(0, Math.min(100, (remSec / qTotal) * 100));
@@ -1008,6 +1465,7 @@ export function createGameplayController({
       !pauseMenuOpen &&
       !bookReader.isOpen() &&
       !engine.flipActive &&
+      (!isPortraitPhone() || mobilePageSide === "left") &&
       engine.lookAroundProgress < 0.05 &&
       engine.cheatProgress < 0.08;
 
@@ -1120,6 +1578,9 @@ export function createGameplayController({
     }
 
     updatePhaseTimer();
+    if (botController && !pauseMenuOpen) {
+      botController.update(dt);
+    }
     engine.update(dt);
     engine.render();
     syncNameTags();
@@ -1138,6 +1599,8 @@ export function createGameplayController({
     if (active && caughtNotice && typeof caughtNotice.at === "number" && caughtNotice.at > lastCaughtNoticeAt) {
       lastCaughtNoticeAt = caughtNotice.at;
       if (cheating) {
+        localMatchStats.caught += 1;
+        onStatsChange?.(localMatchStats);
         setCheating(false, false);
         sound.playFalseAlarm();
         showToast(`Вас спалил ${caughtNotice.byName || "одноклассник"} на списывании!`, 3000);
@@ -1149,6 +1612,8 @@ export function createGameplayController({
     if (active && baitNotice && typeof baitNotice.at === "number" && baitNotice.at > lastBaitNoticeAt) {
       lastBaitNoticeAt = baitNotice.at;
       if (roundPhase === "quiz" && quizSession) {
+        localMatchStats.baits += 1;
+        onStatsChange?.(localMatchStats);
         const { reward, visibleScore } = quizSession.applyBaitReward();
         cumulativeVisibleScore = visibleScore;
         if (activeModifier?.id !== "mystery_bag") {
@@ -1164,8 +1629,11 @@ export function createGameplayController({
     if (active && roundPhase === "quiz") {
       refreshQuizNotebook();
       checkAllAnsweredAndReveal();
-    } else if (active && (roundPhase === "round_complete" || roundPhase === "quiz_results")) {
+    } else if (active && roundPhase === "round_complete") {
       refreshQuizNotebook();
+    } else if (active && roundPhase === "quiz_results") {
+      refreshQuizNotebook();
+      ensureEngine().updateChalkboardEndStats(buildEndMatchBoardStats());
     }
   }
 
@@ -1174,10 +1642,13 @@ export function createGameplayController({
     selfId = null,
     bookId = "chemistry",
     gameConfig = null,
+    botsConfig = null,
   } = {}) {
     const seq = ++sessionSeq;
     clearRoundTimers();
     bookReader.close();
+    botController = null;
+    mobilePageSide = "left";
 
     const eng = ensureEngine();
     lookingAround = false;
@@ -1191,11 +1662,25 @@ export function createGameplayController({
     cumulativeHiddenScore = 0;
     totalCorrectAnswers = 0;
     totalQuestionsAsked = 0;
+    endBoardFocused = false;
+    localMatchStats = { cheats: 0, snitches: 0, falseAlarms: 0, caught: 0, baits: 0 };
+    localAnswersMap = {};
+    hideChalkTooltip();
     caughtThisQuestion.clear();
     falseAlarmCooldown.clear();
     lastCaughtNoticeAt = Date.now();
     lastBaitNoticeAt = Date.now();
+    endBoardFocused = false;
+    if (engine) {
+      engine.endBoardTarget = 0;
+      engine.endBoardProgress = 0;
+    }
+    closeFactZoom(true);
+    hideChalkTooltip();
+    btnLookAround.classList.remove("hidden");
     hideAnswersReveal();
+    if (factTapHintEl) factTapHintEl.classList.add("hidden");
+    soundtrack.setMood("menu", { delaySec: 1.7 });
     pauseModalEl.classList.add("hidden");
 
     lastLookSentAt = 0;
@@ -1207,13 +1692,64 @@ export function createGameplayController({
 
     eng.lookAroundTarget = 0;
     eng.lookAroundProgress = 0;
+    eng.endBoardTarget = 0;
+    eng.endBoardProgress = 0;
     eng.cheatTarget = 0;
     eng.cheatProgress = 0;
     eng.baitTarget = 0;
     eng.baitProgress = 0;
     eng.flipActive = false;
+    eng.setMobilePageFocus("left");
 
-    updatePlayers(players, selfId);
+    // If playing "Игра с ботами", spin up the Bot AI controller!
+    if (botsConfig && (!Array.isArray(players) || players.length === 0)) {
+      const bCount = Math.max(0, Math.min(15, Number(botsConfig.count ?? 3)));
+      const bDiff = botsConfig.difficulty || "medium";
+      if (bCount > 0) {
+        botController = createBotMatchController({
+          botCount: bCount,
+          difficulty: bDiff,
+          selfPlayer: { id: selfId || "local_self" },
+          onSyncPlayers: (list, sId) => {
+            updatePlayers(list, sId);
+          },
+          onBotCaughtPlayer: (bot) => {
+            if (!active || !cheating) return;
+            localMatchStats.caught += 1;
+            botController?.setSelfState({ stats: localMatchStats });
+            setCheating(false, false);
+            sound.playFalseAlarm();
+            showToast(
+              getUiLang() === "en"
+                ? `${bot.name} caught you cheating!`
+                : `Вас спалил ${bot.name} на списывании!`,
+              3000
+            );
+          },
+          onBotFellForPlayerBait: (bot) => {
+            if (!active || roundPhase !== "quiz" || !quizSession) return;
+            localMatchStats.baits += 1;
+            const { reward, visibleScore } = quizSession.applyBaitReward();
+            cumulativeVisibleScore = visibleScore;
+            botController?.setSelfState({ stats: localMatchStats, score: visibleScore });
+            if (baiting) setBaiting(false);
+            sound.playCatchSuccess();
+            refreshQuizNotebook();
+            showToast(
+              getUiLang() === "en"
+                ? `${bot.name} fell for your bait! +${reward} pts!`
+                : `${bot.name} клюнул на ваш байт! +${reward} очков!`,
+              3400
+            );
+          },
+        });
+        updatePlayers(botController.getPlayersList(), selfId || "local_self");
+      } else {
+        updatePlayers(players, selfId);
+      }
+    } else {
+      updatePlayers(players, selfId);
+    }
     const defYaw = eng.getDefaultLookYaw();
     eng.lookYaw = defYaw;
     eng.targetYaw = defYaw;
@@ -1262,11 +1798,23 @@ export function createGameplayController({
     clearRoundTimers();
     bookReader.close();
     active = false;
+    botController = null;
     roundPhase = "idle";
     cheating = false;
     baiting = false;
     quizSession = null;
+    endBoardFocused = false;
+    if (engine) {
+      engine.endBoardTarget = 0;
+      engine.endBoardProgress = 0;
+    }
+    closeFactZoom(true);
+    hideChalkTooltip();
+    btnLookAround.classList.remove("hidden");
     hideAnswersReveal();
+    if (factTapHintEl) factTapHintEl.classList.add("hidden");
+    voiceover.stop();
+    soundtrack.setMood("menu");
     if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = 0;
@@ -1284,6 +1832,7 @@ export function createGameplayController({
     if (roundPillEl) roundPillEl.classList.add("hidden");
     if (modifierPillEl) modifierPillEl.classList.add("hidden");
     if (bonusBadgeEl) bonusBadgeEl.classList.add("hidden");
+    if (btnMobilePage) btnMobilePage.classList.add("hidden");
     if (flashlightEl) flashlightEl.classList.add("hidden");
     phaseBannerEl.classList.add("hidden");
     syncQuizHotspots();
@@ -1367,7 +1916,21 @@ export function createGameplayController({
     setBaiting(!baiting);
   });
 
-  // Кнопки после всех 7 раундов
+  btnMobilePage?.addEventListener("click", () => {
+    if (!active) return;
+    sound.playUiClick();
+    setMobilePageSide(mobilePageSide === "left" ? "right" : "left");
+  });
+
+  // Кнопки после всех раундов
+  btnToggleEndCamera?.addEventListener("click", () => {
+    if (!active || roundPhase !== "quiz_results" || !engine) return;
+    sound.playUiClick();
+    endBoardFocused = !endBoardFocused;
+    engine.setEndBoardFocus(endBoardFocused);
+    if (!endBoardFocused) hideChalkTooltip();
+    syncEndActions();
+  });
   btnOpenMatchReview.addEventListener("click", () => {
     if (!active) return;
     bookReader.open({
@@ -1428,8 +1991,24 @@ export function createGameplayController({
     onExit?.();
   });
 
+  btnFactZoomClose?.addEventListener("click", () => closeFactZoom(false));
+  factZoomBackdrop?.addEventListener("click", () => closeFactZoom(false));
+
   canvas.addEventListener("pointerdown", (e) => {
-    if (!active || !lookingAround || pauseMenuOpen || bookReader.isOpen()) return;
+    if (!active || pauseMenuOpen || bookReader.isOpen() || factZoomOpen || !engine) return;
+    if (roundPhase === "reading" && !lookingAround) {
+      if (e.button === undefined || e.button === 0) {
+        openFactZoom();
+      }
+      return;
+    }
+    if (roundPhase === "quiz_results" && endBoardFocused) {
+      const headHit = engine.pickChalkboardHeadAtScreenPoint(e.clientX, e.clientY);
+      if (headHit) showChalkTooltip(headHit);
+      else hideChalkTooltip();
+      return;
+    }
+    if (!lookingAround) return;
     if (e.button !== undefined && e.button !== 0) return;
     dragging = true;
     dragLastX = e.clientX;
@@ -1443,7 +2022,19 @@ export function createGameplayController({
     }
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!active || !lookingAround || pauseMenuOpen || bookReader.isOpen() || !engine) return;
+    if (!active || pauseMenuOpen || bookReader.isOpen() || !engine) return;
+
+    // Hovering over player heads drawn in chalk on the zoomed-in 3D end-of-game chalkboard!
+    if (roundPhase === "quiz_results" && endBoardFocused) {
+      const headHit = engine.pickChalkboardHeadAtScreenPoint(e.clientX, e.clientY);
+      canvas.classList.toggle("gameplay-canvas--target", Boolean(headHit));
+      if (headHit) showChalkTooltip(headHit);
+      else hideChalkTooltip();
+      return;
+    }
+    hideChalkTooltip();
+
+    if (!lookingAround) return;
     if (dragging) {
       const dx = e.clientX - dragLastX;
       const dy = e.clientY - dragLastY;
@@ -1460,6 +2051,9 @@ export function createGameplayController({
     } else {
       canvas.classList.remove("gameplay-canvas--target");
     }
+  });
+  canvas.addEventListener("pointerleave", () => {
+    hideChalkTooltip();
   });
   canvas.addEventListener("pointerup", (e) => {
     if (!dragging) return;
@@ -1514,17 +2108,49 @@ export function createGameplayController({
     if (active && engine) {
       engine.resize();
       engine.render();
+      syncLookButton();
+      syncMobilePageButton();
+      syncFactTapHint();
       syncQuizHotspots();
     }
   });
 
+  onUiLangChange(() => {
+    if (!active) return;
+    syncRoundAndModifierHud();
+    syncBonusBadge();
+    syncLookButton();
+    syncBottomQuizActions();
+    syncMobilePageButton();
+    syncEndActions();
+    syncFactTapHint();
+    syncChalkboard();
+    if (roundPhase === "reading" && currentRound && engine) {
+      engine.updateNotebookPages({
+        phase: "reading",
+        bookTitle: currentRound.bookTitle,
+        factNumber: currentRound.factNumber,
+        factTitle: currentRound.factTitle,
+        factText: currentRound.factText,
+        wordCount: currentRound.wordCount,
+        readingSpeedWpm: currentRound.readingSpeedWpm,
+        modifierId: currentRound.modifierId,
+        coffeeSeed: currentRound.coffeeSeed,
+      });
+    } else if (roundPhase === "quiz" || roundPhase === "round_complete" || roundPhase === "quiz_results") {
+      refreshQuizNotebook();
+    }
+  });
+
   return {
+    setCheating,
     start,
     stop,
     updatePlayers,
     setLookAround,
     setCheating,
     setBaiting,
+    setMobilePageSide,
     panCamera(yaw, pitch) {
       if (!engine) return;
       engine.targetYaw = yaw;
@@ -1577,13 +2203,35 @@ export function createGameplayController({
     },
     jumpToEndForTest() {
       if (!active || !matchSchedule) return;
-      // Populate all 7 rounds into history for instant end-of-match testing
-      playedRoundsHistory = matchSchedule.rounds.map((plan) => resolveRoundFromPlan(currentBook, plan));
+      // Populate all rounds & sample stats for instant end-of-match testing
+      const settings = matchSchedule?.settings || null;
+      playedRoundsHistory = matchSchedule.rounds.map((plan) => resolveRoundFromPlan(currentBook, plan, settings));
       totalQuestionsAsked = playedRoundsHistory.reduce((acc, r) => acc + r.questions.length, 0);
+      // Seed realistic local answers if none answered yet so heads appear on the chalkboard immediately
+      if (Object.keys(localAnswersMap).length === 0) {
+        for (const r of playedRoundsHistory) {
+          for (let qi = 0; qi < r.questions.length; qi++) {
+            const key = `r${r.roundNumber}_q${qi}`;
+            const hit = (r.roundNumber + qi) % 3 !== 0;
+            localAnswersMap[key] = hit ? r.questions[qi].correctIndex : (r.questions[qi].correctIndex + 1) % 4;
+            if (hit) {
+              totalCorrectAnswers += 1;
+              cumulativeVisibleScore += 80;
+            }
+          }
+        }
+        localMatchStats.cheats = 2;
+        localMatchStats.snitches = 1;
+        localMatchStats.falseAlarms = 1;
+        localMatchStats.baits = 1;
+      }
       enterMatchFinishedPhase(false);
     },
     isBookReaderOpen: () => bookReader.isOpen(),
     closeBookReader: () => bookReader.close(),
+    isFactZoomOpen: () => factZoomOpen,
+    openFactZoom,
+    closeFactZoom,
     getRoundState: () => ({
       phase: roundPhase,
       roundNumber,

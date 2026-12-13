@@ -1,0 +1,110 @@
+=== OinaKitap — English Host Voice-Over (Gemini 3.8 Flash TTS) ===
+URL: https://aistudio.google.com/generate-speech?model=gemini-3.8-flash-tts
+Recommended Voice: Puck or Fenrir (Single-speaker audio)
+Target Folder: Assets/Voice-over/en/
+
+--- Style instructions (paste into Style instructions field) ---
+Speak in English as a charismatic, witty Jackbox Party school game-show host. Act out every bracketed emotion tag expressively with natural pacing and theatrical energy. Leave a clear 2-second silent pause between each separate paragraph.
+
+=====================================================================
+BATCH 1: Intro, Round Start & Hurry (7 lines)
+=====================================================================
+
+# intro_01.wav
+[excited] Welcome to Redacted! Someone smudged our textbook with chalk, and now it is up to you to fill in the blanks!
+
+# round_01.wav
+[energetic] New round! Eyes on the chalkboard — a key word just vanished. What on earth was written there?
+
+# round_02.wav
+[mischievous] Alright class, write something convincing... or so wildly funny that nobody can resist voting for it!
+
+# round_03.wav
+[playful] The fact is up! Type your best guess — clever, chaotic, or pure genius, anything goes!
+
+# hurry_01.wav
+[whispering] Shhh... Someone is already cooking up a masterpiece. Hurry before the school bell rings!
+
+# hurry_02.wav
+[urgent] Tick-tock, class! Just a few seconds left — lock in your answer right now!
+
+# hurry_03.wav
+[chuckles] Haha, I can practically hear the gears turning! Go for it, even a wild guess can steal the show!
+
+=====================================================================
+BATCH 2: Host Reactions to Player Answers (8 lines)
+=====================================================================
+
+# react_01.wav
+[amazed] Whoa! Now THAT is unusual... Honestly, I did not see that coming at all!
+
+# react_02.wav
+[laughing] Hahaha! Wait a second, who actually wrote that?! Pure comedy gold!
+
+# react_03.wav
+[curious] Hmm... You know what? That actually sounds suspiciously real! Almost fooled me!
+
+# react_04.wav
+[gasps] Hold on, what?! Bold move — definitely getting an A-plus for imagination!
+
+# react_05.wav
+[sarcastic] Oh sure, yeah, totally straight out of a real textbook... [chuckles] Or is it?
+
+# react_06.wav
+[intrigued] Very interesting... Someone in this room is either a straight-A genius or a master prankster!
+
+# react_07.wav
+[dramatic] And here comes another contender! Look closely — there is definitely a trap hiding here!
+
+# react_08.wav
+[amused] Well well well! Clearly this classroom has zero shortage of wild imagination!
+
+=====================================================================
+BATCH 3: Voting & Drumroll (7 lines)
+=====================================================================
+
+# vote_01.wav
+[energetic] Every answer is on the board! Cast your vote for the best one — pick your champion!
+
+# vote_02.wav
+[curious] Alright class, whose answer won you over? Tap your favorite before time runs out!
+
+# vote_03.wav
+[excited] Votes are flying in! Let's see who is about to earn a standing ovation!
+
+# drum_01.wav
+[dramatic] Drumroll please... The votes are locked in, and now we wipe the smudge off the board!
+
+# drum_02.wav
+[whispering] Moment of truth... Are you ready to see what the textbook really said?
+
+# drum_03.wav
+[suspenseful] Grab the eraser! Wiping away the mystery in three... two... one!
+
+# drum_04.wav
+[playful] Let's see who stole the spotlight this round! Eyes on the board!
+
+=====================================================================
+BATCH 4: Truth Reveal & Finale (7 lines)
+=====================================================================
+
+# truth_01.wav
+[amazed] There it is — the real answer from the textbook! Who would have guessed that?!
+
+# truth_02.wav
+[excited] Bravo! Spot-on brilliance — we have a true classroom legend right here!
+
+# truth_03.wav
+[laughing] Haha, the class has crowned its favorite! Big round of applause for the winning answer!
+
+# truth_04.wav
+[gasps] No way! Turns out the real textbook fact is even crazier than your guesses!
+
+# truth_05.wav
+[sighs] Oh, so close! Still, an unforgettable effort — respect!
+
+# finale_01.wav
+[enthusiastic] What a phenomenal game! Let's check out the final chalkboard leaderboard!
+
+# finale_02.wav
+[cheering] Woohoo! Our champion takes home the Golden Chalk and eternal hallway glory!

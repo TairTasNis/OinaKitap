@@ -12,6 +12,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 import { isTauriClient } from "../shared/tauri.js";
 import { SKIN_COLORS, SKIN_SHAPES, isSkinTaken, findFirstFreeSkin } from "./skins.js";
+import { createDefaultRoomSettings } from "./room-settings.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBukwNXAIHnX5E5Z82qsEyrBTk54jgmUuI",
@@ -226,6 +227,7 @@ export class MultiplayerClient {
         code,
         hostId: this.playerId,
         bookId: bookId || "chemistry",
+        settings: createDefaultRoomSettings(),
         status: "lobby",
         createdAt: now,
         players: {
@@ -236,6 +238,7 @@ export class MultiplayerClient {
             shape: initialSkin.shape,
             seatIndex: 0,
             score: 0,
+            stats: { cheats: 0, snitches: 0, falseAlarms: 0, caught: 0, baits: 0 },
             look: { yaw: 0, pitch: -0.62, lookingAround: false, cheating: false, baiting: false },
             joinedAt: now,
           },
@@ -456,7 +459,71 @@ export class MultiplayerClient {
         answers: null,
         caughtNotice: null,
         baitNotice: null,
+        stats: { cheats: 0, snitches: 0, falseAlarms: 0, caught: 0, baits: 0 },
       });
+    } catch {
+      // ignore transient network error
+    }
+  }
+
+  async updatePlayerStats(stats) {
+    if (!this.roomCode || this._leavingVoluntarily || !stats) return;
+    try {
+      await update(ref(db, `rooms/${this.roomCode}/players/${this.playerId}/stats`), {
+        cheats: Math.max(0, Math.round(Number(stats.cheats) || 0)),
+        snitches: Math.max(0, Math.round(Number(stats.snitches) || 0)),
+        falseAlarms: Math.max(0, Math.round(Number(stats.falseAlarms) || 0)),
+        caught: Math.max(0, Math.round(Number(stats.caught) || 0)),
+        baits: Math.max(0, Math.round(Number(stats.baits) || 0)),
+      });
+    } catch {
+      // ignore transient network error
+    }
+  }
+
+  async updateRoomBook(bookId) {
+    if (!this.roomCode || !this.isHost || !bookId) return;
+    try {
+      await update(ref(db, `rooms/${this.roomCode}`), { bookId });
+    } catch {
+      // ignore transient network error
+    }
+  }
+
+  async updateRoomSettings(settings) {
+    if (!this.roomCode || !this.isHost || !settings) return;
+    try {
+      await set(ref(db, `rooms/${this.roomCode}/settings`), settings);
+    } catch {
+      // ignore transient network error
+    }
+  }
+
+  async updateRedactedState(stateObj) {
+    if (!this.roomCode || !this.isHost || !stateObj) return;
+    try {
+      await update(ref(db, `rooms/${this.roomCode}/redacted`), stateObj);
+    } catch {
+      // ignore transient network error
+    }
+  }
+
+  async submitRedactedAnswer(roundIdx, playerId, text) {
+    if (!this.roomCode || !playerId) return;
+    try {
+      await set(ref(db, `rooms/${this.roomCode}/redacted/r${roundIdx}/answers/${playerId}`), {
+        text: String(text || "").slice(0, 64),
+        submittedAt: Date.now(),
+      });
+    } catch {
+      // ignore transient network error
+    }
+  }
+
+  async submitRedactedVote(roundIdx, voterId, targetId) {
+    if (!this.roomCode || !voterId || !targetId) return;
+    try {
+      await set(ref(db, `rooms/${this.roomCode}/redacted/r${roundIdx}/votes/${voterId}`), targetId);
     } catch {
       // ignore transient network error
     }

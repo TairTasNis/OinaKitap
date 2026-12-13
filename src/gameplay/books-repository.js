@@ -1,6 +1,7 @@
 import { ref, get, set } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 import { db } from "../multiplayer/firebase-client.js";
 import { CHEMISTRY_FACTS } from "./chemistry-facts.js";
+import { PHYSICS_FACTS } from "./physics-facts.js";
 import {
   TOTAL_ROUNDS,
   MODIFIER_CHANCE_BY_ROUND,
@@ -8,6 +9,7 @@ import {
   getModifierById,
   deduplicateRoundModifiers,
 } from "./modifiers.js";
+import { normalizeRoomSettings } from "../multiplayer/room-settings.js";
 
 // Обновлённая скорость чтения: 250 слов в минуту!
 export const READING_SPEED_WPM = 250;
@@ -20,6 +22,13 @@ export const DEFAULT_BOOKS = {
     title: "Интересные факты: Химия",
     readingSpeedWpm: READING_SPEED_WPM,
     facts: CHEMISTRY_FACTS,
+  },
+  physics: {
+    id: "physics",
+    schemaVersion: BOOKS_SCHEMA_VERSION,
+    title: "Интересные факты: Физика и Космос",
+    readingSpeedWpm: READING_SPEED_WPM,
+    facts: PHYSICS_FACTS,
   },
 };
 
@@ -47,6 +56,11 @@ export function computeReadingTimeSec(text, wpm = READING_SPEED_WPM) {
   return Math.max(4, Math.ceil((words / safeWpm) * 60));
 }
 
+export function registerCommunityBookInCache(book) {
+  if (!book || !book.id) return;
+  bookCache.set(book.id, normalizeBook(book.id, book));
+}
+
 function normalizeBook(bookId, raw) {
   const fallback = DEFAULT_BOOKS[bookId] || DEFAULT_BOOKS.chemistry;
   const src = raw && typeof raw === "object" ? raw : fallback;
@@ -59,8 +73,11 @@ function normalizeBook(bookId, raw) {
   const facts = rawFacts.length ? rawFacts : fallback.facts;
   return {
     id: src.id || bookId || "chemistry",
+    isCommunity: Boolean(src.isCommunity),
+    author: src.author || "OinaKitap",
+    description: src.description || "",
     title: src.title || fallback.title,
-    readingSpeedWpm: READING_SPEED_WPM,
+    readingSpeedWpm: Math.max(80, Math.min(500, Number(src.readingSpeedWpm) || READING_SPEED_WPM)),
     facts: facts.map((f, idx) => ({
       id: f.id || `${bookId}_${idx + 1}`,
       number: typeof f.number === "number" ? f.number : idx + 1,
@@ -76,12 +93,25 @@ function normalizeBook(bookId, raw) {
 }
 
 /**
- * Загружает книгу с фактами и тестовыми вопросами из Firebase Realtime Database (`books/{bookId}`).
- * Автоматически обновляет структуру в Firebase при повышении `BOOKS_SCHEMA_VERSION`.
+ * Загружает книгу с фактами и тестовыми вопросами из Firebase Realtime Database
+ * (`books/{bookId}` для встроенных и `communityBooks/{bookId}` для пользовательских).
  */
 export async function fetchBookContent(bookId = "chemistry") {
   const key = bookId || "chemistry";
   if (bookCache.has(key)) return bookCache.get(key);
+
+  if (key.startsWith("comm_")) {
+    try {
+      const snap = await get(ref(db, `communityBooks/${key}`));
+      if (snap.exists()) {
+        const normalized = normalizeBook(key, snap.val());
+        bookCache.set(key, normalized);
+        return normalized;
+      }
+    } catch (err) {
+      console.warn("Firebase community book fetch error:", err);
+    }
+  }
 
   try {
     const bookRef = ref(db, `books/${key}`);
@@ -128,29 +158,66 @@ function shuffleIndices(n) {
   return arr;
 }
 
+function pickWeightedModifierId(availableIds, weightsMap) {
+  if (!availableIds.length) return null;
+  let totalW = 0;
+  for (const id of availableIds) {
+    const w = Math.max(0, Number(weightsMap?.[id] ?? 100));
+    totalW += w;
+  }
+  if (totalW <= 0) return null;
+  let roll = Math.random() * totalW;
+  for (let i = 0; i < availableIds.length; i++) {
+    const id = availableIds[i];
+    const w = Math.max(0, Number(weightsMap?.[id] ?? 100));
+    roll -= w;
+    if (roll <= 0) {
+      availableIds.splice(i, 1);
+      return id;
+    }
+  }
+  return availableIds.pop();
+}
+
 /**
- * Генерирует план матча из 7 раундов:
- *  - 7 уникальных случайных фактов (один и тот же факт второй раз за игру не выпадет!)
- *  - В каждом раунде 3 вопроса (включая «вопрос-ловушку» на точные цифры и детали!)
- *  - Модификаторы выпадают по точным шансам: 0%, 20%, 40%, 60%, 80%, 100%, 100%
- *  - Одинаковые модификаторы за игру никогда не повторяются (колода без возвращения)
+ * Генерирует план матча с учётом настроек комнаты (кол-во раундов, шансы модификаторов по раундам,
+ * включённые модификаторы с индивидуальными весами, двойное время на чтение/ответ и разрешение списывания).
+ * Второй аргумент может быть числом (totalRounds) или объектом roomSettings.
  */
-export function buildMatchSchedule(book, totalRounds = TOTAL_ROUNDS) {
+export function buildMatchSchedule(book, totalRoundsOrSettings = TOTAL_ROUNDS) {
+  const settings =
+    typeof totalRoundsOrSettings === "object" && totalRoundsOrSettings !== null
+      ? normalizeRoomSettings(totalRoundsOrSettings)
+      : normalizeRoomSettings({ totalRounds: Number(totalRoundsOrSettings) || TOTAL_ROUNDS });
+
   const facts = book?.facts?.length ? book.facts : DEFAULT_BOOKS.chemistry.facts;
-  const count = Math.min(totalRounds, facts.length);
+  const count = Math.max(1, Math.min(settings.totalRounds, facts.length));
   const shuffledFactIds = shuffleIndices(facts.length).slice(0, count);
 
-  // Тасуем колоду из всех 14 модификаторов и тянем без возвращения — повтор за игру невозможен
-  const modifierDeck = shuffleIndices(MODIFIER_LIST.length).map((idx) => MODIFIER_LIST[idx].id);
+  // Пул включённых модификаторов с весом > 0 (без повторений за матч)
+  const availableModifiers = MODIFIER_LIST.filter((m) => {
+    if (!settings.modifierEnabled[m.id]) return false;
+    if (!settings.allowCheating && (m.id === "no_cheat" || m.id === "double_snitch" || m.id === "double_penalty")) {
+      return false;
+    }
+    return (settings.modifierWeights[m.id] ?? 100) > 0;
+  }).map((m) => m.id);
+
   const rounds = [];
 
   for (let r = 0; r < count; r++) {
     const roundNumber = r + 1;
     const factIndex = shuffledFactIds[r];
     const fact = facts[factIndex];
-    const modChance = MODIFIER_CHANCE_BY_ROUND[roundNumber] ?? 1.0;
-    const shouldHaveModifier = modChance > 0 && Math.random() < modChance && modifierDeck.length > 0;
-    const modifierId = shouldHaveModifier ? modifierDeck.pop() : null;
+    const customChancePct = settings.roundModifierChances[r];
+    const modChance =
+      typeof customChancePct === "number"
+        ? customChancePct / 100
+        : MODIFIER_CHANCE_BY_ROUND[roundNumber] ?? 1.0;
+    const shouldHaveModifier = modChance > 0 && Math.random() < modChance && availableModifiers.length > 0;
+    const modifierId = shouldHaveModifier
+      ? pickWeightedModifierId(availableModifiers, settings.modifierWeights)
+      : null;
 
     // Выбираем 3 вопроса для раунда, гарантированно включая «вопрос-ловушку» (если есть)
     const qs = fact.questions || [];
@@ -164,7 +231,6 @@ export function buildMatchSchedule(book, totalRounds = TOTAL_ROUNDS) {
         .slice(0, trapIdx >= 0 ? 2 : 3)
         .map((k) => normalIndices[k]);
       qIndices = trapIdx >= 0 ? [...pickedNormals, trapIdx] : pickedNormals;
-      // Перемешиваем порядок 3 вопросов, чтобы ловушка могла попасться в любом месте
       qIndices = shuffleIndices(qIndices.length).map((k) => qIndices[k]);
     }
 
@@ -182,6 +248,12 @@ export function buildMatchSchedule(book, totalRounds = TOTAL_ROUNDS) {
     bookId: book?.id || "chemistry",
     totalRounds: count,
     countdownSec: 3,
+    settings: {
+      totalRounds: count,
+      doubleReadingTime: settings.doubleReadingTime,
+      doubleAnswerTime: settings.doubleAnswerTime,
+      allowCheating: settings.allowCheating,
+    },
     rounds: deduplicateRoundModifiers(rounds),
   };
 }
@@ -189,7 +261,7 @@ export function buildMatchSchedule(book, totalRounds = TOTAL_ROUNDS) {
 /**
  * Разворачивает элемент расписания раунда в полные данные факта, вопросов, модификатора и времени чтения.
  */
-export function resolveRoundFromPlan(book, roundPlan) {
+export function resolveRoundFromPlan(book, roundPlan, matchSettings = null) {
   const facts = book?.facts?.length ? book.facts : DEFAULT_BOOKS.chemistry.facts;
   const idx =
     roundPlan && typeof roundPlan.factIndex === "number" && roundPlan.factIndex >= 0 && roundPlan.factIndex < facts.length
@@ -201,6 +273,9 @@ export function resolveRoundFromPlan(book, roundPlan) {
   const modifier = getModifierById(roundPlan?.modifierId || null);
 
   let readingDurationSec = computeReadingTimeSec(fact.text, wpm);
+  if (matchSettings?.doubleReadingTime) {
+    readingDurationSec *= 2;
+  }
   if (modifier?.id === "fast_reading") {
     readingDurationSec = Math.max(3, Math.ceil(readingDurationSec / 2));
   }

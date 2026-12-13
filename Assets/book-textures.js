@@ -877,7 +877,7 @@
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(40, 32, 25, 0.82)";
-    ctx.fillText("Код комнаты (4 англ. буквы):", x0, yLabel);
+    ctx.fillText(tr("setup.roomCode", "Код комнаты (4 англ. буквы):"), x0, yLabel);
 
     for (let i = 0; i < 4; i++) {
       const bx = x0 + i * (boxW + gap);
@@ -930,7 +930,7 @@
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
       ctx.fillStyle = "rgba(56, 45, 35, 0.72)";
-      ctx.fillText("Поиск комнаты...", x0, boxY + boxH + 26);
+      ctx.fillText(tr("setup.searchingRoom", "Поиск комнаты..."), x0, boxY + boxH + 26);
     }
 
     ctx.restore();
@@ -939,35 +939,222 @@
   // =========================================================================
   // SPREAD 1: Mode & Book Selection (cached paper blit -> <2ms redraw!)
   // =========================================================================
+  function tr(key, fallback, vars = null) {
+    try {
+      if (global.OinaKitapI18n && typeof global.OinaKitapI18n.t === "function") {
+        const res = global.OinaKitapI18n.t(key, vars);
+        if (res && res !== key) return res;
+      }
+    } catch {
+      // ignore
+    }
+    if (vars && typeof vars === "object") {
+      let out = fallback;
+      for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v));
+      return out;
+    }
+    return fallback;
+  }
+
+  function isUiEn() {
+    return Boolean(global.OinaKitapI18n && global.OinaKitapI18n.getLang && global.OinaKitapI18n.getLang() === "en");
+  }
+
   function createSetupLeftPageTexture(state = {}) {
     const base = getCachedBlankPaperBase("left", 711, true);
     const c = getWorkingCanvas("setupLeft");
     const ctx = c.getContext("2d");
     ctx.drawImage(base, 0, 0);
 
-    drawPencilShadedText(ctx, "Режим игры", 252, 134, 52, "left", 411);
+    drawPencilShadedText(ctx, tr("setup.modeTitle", "Режим игры"), 252, 134, 52, "left", 411);
+
+    const isBots = state.selectedMode === "solo";
+    const isMp = state.selectedMode === "multiplayer";
+    const isJoin = isMp && state.mpAction === "join";
+    const isRedacted = (state.gameMode || "classic") === "redacted";
+
+    // Match Mode quick switcher directly on Spread 1: [📖 Классика] [🖍 Замазано]
+    ctx.save();
+    if (isJoin) ctx.globalAlpha = 0.42;
+    const matchPills = [
+      { id: "classic", label: `📖 ${tr("lobby.modeClassic", "Классика")}`, x: 132, w: 336, sel: !isRedacted, accent: false },
+      { id: "redacted", label: `🖍 ${tr("lobby.modeRedacted", "Замазано")}`, x: 486, w: 336, sel: isRedacted, accent: true },
+    ];
+    for (const pill of matchPills) {
+      const hov = !isJoin && state.hovered === `match-${pill.id}`;
+      if (pill.sel || hov) {
+        drawHatchFill(ctx, pill.x, 182, pill.w, 54, 13, pill.sel ? 0.13 : 0.06, pill.sel ? 0.17 : 0.09, pill.sel ? 13 : 18);
+      } else {
+        ctx.fillStyle = "rgba(42, 34, 24, 0.04)";
+        ctx.beginPath();
+        ctx.roundRect(pill.x, 182, pill.w, 54, 13);
+        ctx.fill();
+      }
+      ctx.strokeStyle = pill.sel
+        ? pill.accent
+          ? "rgba(26, 92, 54, 0.96)"
+          : "rgba(24, 18, 14, 0.92)"
+        : hov
+        ? "rgba(44, 34, 26, 0.72)"
+        : "rgba(56, 45, 35, 0.40)";
+      ctx.lineWidth = pill.sel ? 3.2 : 2.0;
+      ctx.beginPath();
+      ctx.roundRect(pill.x + 1, 183, pill.w - 2, 52, 13);
+      ctx.stroke();
+
+      ctx.font = `${pill.sel ? "700" : "600"} 27px Georgia, "Times New Roman", serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = pill.sel && pill.accent ? "#1a5c36" : "rgba(24, 18, 14, 0.94)";
+      ctx.fillText(pill.label, pill.x + pill.w * 0.5, 210);
+    }
+
+    ctx.font = 'italic 21px Georgia, "Times New Roman", serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(74, 60, 46, 0.78)";
+    ctx.fillText(
+      isRedacted
+        ? tr("lobby.modeRedactedHint", "Jackbox-шоу: угадай замазанное слово и голосуй!")
+        : tr("lobby.modeClassicHint", "Чтение факта + тест A/B/C/D + списывание"),
+      138,
+      258
+    );
+    ctx.restore();
 
     drawPencilOptionRow(ctx, {
-      label: "Одиночный",
+      label: tr("setup.bots", "Игра с ботами"),
       x: 132,
       y: 286,
       w: 690,
       h: 108,
-      selected: state.selectedMode === "solo",
+      selected: isBots,
       hovered: state.hovered === "mode-solo",
     });
 
+    if (isBots) {
+      const botCount = Math.max(0, Math.min(15, Number(state.botCount ?? 3)));
+      const botDiff = state.botDifficulty || "medium";
+
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      // Branch connector under "Игра с ботами"
+      ctx.strokeStyle = "rgba(52, 42, 34, 0.36)";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(166, 402);
+      ctx.lineTo(166, 610);
+      ctx.moveTo(166, 464);
+      ctx.lineTo(188, 464);
+      ctx.moveTo(166, 608);
+      ctx.lineTo(188, 608);
+      ctx.stroke();
+
+      // Bot count stepper box
+      const rx = 192, ry = 420, rw = 626, rh = 88;
+      ctx.fillStyle = "rgba(42, 34, 24, 0.04)";
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, rw, rh, 14);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(56, 45, 35, 0.36)";
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      ctx.font = '600 32px Georgia, "Times New Roman", serif';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(28, 22, 17, 0.92)";
+      ctx.fillText(tr("setup.botCount", "Количество ботов"), rx + 22, ry + rh * 0.52);
+
+      // [-] button
+      const drawMiniStep = (bx, by, bw, bh, lbl, hov, dis) => {
+        ctx.save();
+        if (dis) ctx.globalAlpha = 0.32;
+        if (hov && !dis) drawHatchFill(ctx, bx, by, bw, bh, 11, 0.12, 0.16, 12);
+        else {
+          ctx.fillStyle = "rgba(42, 34, 24, 0.07)";
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 11);
+          ctx.fill();
+        }
+        ctx.strokeStyle = hov && !dis ? "rgba(24, 18, 14, 0.92)" : "rgba(46, 36, 28, 0.58)";
+        ctx.lineWidth = hov && !dis ? 2.6 : 2.0;
+        ctx.beginPath();
+        ctx.roundRect(bx + 1, by + 1, bw - 2, bh - 2, 11);
+        ctx.stroke();
+        ctx.font = '700 34px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(24, 18, 14, 0.94)";
+        ctx.fillText(lbl, bx + bw * 0.5, by + bh * 0.52);
+        ctx.restore();
+      };
+
+      drawMiniStep(602, ry + 15, 56, 58, "−", state.hovered === "bot-dec", botCount <= 0);
+      ctx.font = '700 36px Georgia, "Times New Roman", serif';
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(24, 18, 14, 0.96)";
+      ctx.fillText(String(botCount), 696, ry + rh * 0.52);
+      drawMiniStep(734, ry + 15, 56, 58, "+", state.hovered === "bot-inc", botCount >= 15);
+
+      // Difficulty label & 3 selectable pills
+      ctx.font = '600 28px Georgia, "Times New Roman", serif';
+      ctx.textAlign = "left";
+      ctx.fillStyle = "rgba(56, 45, 35, 0.80)";
+      ctx.fillText(tr("setup.botDiff", "Сложность ботов:"), 192, 540);
+
+      const diffs = [
+        { id: "easy", label: tr("setup.diffEasy", "Лёгкая"), x: 192, w: 198 },
+        { id: "medium", label: tr("setup.diffMedium", "Средняя"), x: 406, w: 198 },
+        { id: "hard", label: tr("setup.diffHard", "Сложная"), x: 620, w: 198 },
+      ];
+      for (const df of diffs) {
+        const sel = botDiff === df.id;
+        const hov = state.hovered === `bot-diff-${df.id}`;
+        if (sel || hov) {
+          drawHatchFill(ctx, df.x, 568, df.w, 80, 14, sel ? 0.12 : 0.06, sel ? 0.16 : 0.09, sel ? 13 : 18);
+        }
+        ctx.strokeStyle = sel ? "rgba(26, 20, 15, 0.90)" : hov ? "rgba(44, 34, 26, 0.62)" : "rgba(56, 45, 35, 0.36)";
+        ctx.lineWidth = sel ? 3.2 : 2.0;
+        ctx.beginPath();
+        ctx.roundRect(df.x + 1, 569, df.w - 2, 78, 14);
+        ctx.stroke();
+
+        ctx.font = `${sel ? "700" : "600"} 29px Georgia, "Times New Roman", serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = sel ? "rgba(20, 15, 11, 0.96)" : "rgba(42, 34, 26, 0.84)";
+        ctx.fillText(df.label, df.x + df.w * 0.5, 609);
+      }
+
+      // Short hint describing current bot difficulty
+      const diffHints = {
+        easy: tr("setup.diffHintEasy", "Медленно отвечают, редко списывают и слабо палят"),
+        medium: tr("setup.diffHintMedium", "Средняя скорость, списывают и следят за классом"),
+        hard: tr("setup.diffHintHard", "Быстрые и точные, байтят и сразу ловят на списывании!"),
+      };
+      ctx.font = 'italic 23px Georgia, "Times New Roman", serif';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = "rgba(68, 56, 44, 0.78)";
+      ctx.fillText(diffHints[botDiff] || diffHints.medium, 192, 666);
+      ctx.restore();
+    }
+
+    const mpY = isBots ? 748 : 432;
     drawPencilOptionRow(ctx, {
-      label: "Мультиплеер",
+      label: tr("setup.multiplayer", "Мультиплеер"),
       x: 132,
-      y: 432,
+      y: mpY,
       w: 690,
       h: 108,
-      selected: state.selectedMode === "multiplayer",
+      selected: isMp,
       hovered: state.hovered === "mode-multiplayer",
     });
 
-    if (state.selectedMode === "multiplayer") {
+    if (isMp) {
       ctx.save();
       ctx.strokeStyle = "rgba(52, 42, 34, 0.36)";
       ctx.lineWidth = 2.4;
@@ -983,7 +1170,7 @@
       ctx.restore();
 
       drawPencilSubOptionRow(ctx, {
-        label: "Создать комнату",
+        label: tr("setup.createRoom", "Создать комнату"),
         x: 192,
         y: 576,
         w: 626,
@@ -993,7 +1180,7 @@
       });
 
       drawPencilSubOptionRow(ctx, {
-        label: "Зайти в комнату",
+        label: tr("setup.joinRoom", "Зайти в комнату"),
         x: 192,
         y: 706,
         w: 626,
@@ -1010,67 +1197,13 @@
     return c;
   }
 
-  function createSetupRightPageTexture(state = {}) {
-    const base = getCachedBlankPaperBase("right", 712, false);
-    const c = getWorkingCanvas("setupRight");
-    const ctx = c.getContext("2d");
-    ctx.drawImage(base, 0, 0);
-    const w = c.width;
-
-    const booksDisabled = state.selectedMode === "multiplayer" && state.mpAction === "join";
-    const canContinue = Boolean(state.canContinue);
-
+  function drawCoverThumbnail(ctx, coverImg, bx, by, bw, bh, disabled = false) {
     ctx.save();
-    if (booksDisabled) ctx.globalAlpha = 0.38;
-    drawPencilShadedText(ctx, "Выбор книги", w * 0.5 + 14, 134, 52, "center", 422);
-    ctx.restore();
-
-    const bx = 318;
-    const by = 275;
-    const bw = 416;
-    const bh = 555;
-    const isSelected = !booksDisabled && state.selectedBook === "chemistry";
-    const isHovered = !booksDisabled && state.hovered === "book-chemistry";
-
-    ctx.save();
-
-    if (isSelected || isHovered) {
-      const pad = 22;
-      drawHatchFill(ctx, bx - pad, by - pad, bw + pad * 2, bh + pad * 2, 16, isSelected ? 0.11 : 0.055, isSelected ? 0.16 : 0.08, isSelected ? 14 : 20);
-
-      if (isSelected) {
-        ctx.strokeStyle = "rgba(28, 22, 17, 0.86)";
-        ctx.lineWidth = 4.0;
-        ctx.beginPath();
-        ctx.roundRect(bx - pad + 2, by - pad + 2, bw + pad * 2 - 4, bh + pad * 2 - 4, 15);
-        ctx.stroke();
-
-        ctx.strokeStyle = "rgba(28, 22, 17, 0.34)";
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.roundRect(bx - pad + 7, by - pad + 7, bw + pad * 2 - 14, bh + pad * 2 - 14, 12);
-        ctx.stroke();
-      } else if (isHovered) {
-        ctx.strokeStyle = "rgba(42, 34, 26, 0.42)";
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.roundRect(bx - pad + 4, by - pad + 4, bw + pad * 2 - 8, bh + pad * 2 - 8, 14);
-        ctx.stroke();
-      }
-    }
-
-    ctx.save();
-    ctx.shadowColor = booksDisabled
-      ? "rgba(45, 45, 45, 0.12)"
-      : isSelected
-      ? "rgba(25, 18, 12, 0.34)"
-      : isHovered
-      ? "rgba(25, 18, 12, 0.28)"
-      : "rgba(25, 18, 12, 0.20)";
-    ctx.shadowBlur = isSelected || isHovered ? 24 : 16;
-    ctx.shadowOffsetX = 4;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = booksDisabled ? "#8e8c87" : "#16242f";
+    ctx.shadowColor = disabled ? "rgba(45, 45, 45, 0.12)" : "rgba(25, 18, 12, 0.24)";
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetX = 3;
+    ctx.shadowOffsetY = 6;
+    ctx.fillStyle = disabled ? "#8e8c87" : "#16242f";
     ctx.beginPath();
     ctx.roundRect(bx, by, bw, bh, 8);
     ctx.fill();
@@ -1080,14 +1213,13 @@
     ctx.beginPath();
     ctx.roundRect(bx, by, bw, bh, 8);
     ctx.clip();
-    if (booksDisabled) {
+    if (disabled) {
       ctx.filter = "grayscale(100%) brightness(1.08) contrast(0.75)";
       ctx.globalAlpha = 0.48;
     }
-    const coverImg = state.bookCoverImage;
-    if (coverImg && coverImg.complete && coverImg.naturalWidth > 0) {
-      const iw = coverImg.naturalWidth;
-      const ih = coverImg.naturalHeight;
+    const iw = coverImg ? (coverImg.naturalWidth || coverImg.width || 0) : 0;
+    const ih = coverImg ? (coverImg.naturalHeight || coverImg.height || 0) : 0;
+    if (coverImg && iw > 0 && ih > 0 && (coverImg.complete === undefined || coverImg.complete)) {
       const scale = Math.max(bw / iw, bh / ih);
       const dw = iw * scale;
       const dh = ih * scale;
@@ -1098,7 +1230,7 @@
     }
     ctx.filter = "none";
     ctx.globalAlpha = 1.0;
-    if (booksDisabled) {
+    if (disabled) {
       ctx.fillStyle = "rgba(186, 180, 168, 0.42)";
       ctx.fillRect(bx, by, bw, bh);
     } else {
@@ -1106,38 +1238,309 @@
       ctx.fillRect(bx, by, bw, bh);
     }
     ctx.restore();
+  }
+
+  function drawEmptyCommunityBookDoodle(ctx, cx, cy) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(56, 44, 34, 0.44)";
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    // Left open page
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + 28);
+    ctx.quadraticCurveTo(cx - 38, cy + 16, cx - 78, cy + 26);
+    ctx.lineTo(cx - 72, cy - 30);
+    ctx.quadraticCurveTo(cx - 34, cy - 40, cx, cy - 26);
+    ctx.closePath();
+    ctx.stroke();
+    // Right open page
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + 28);
+    ctx.quadraticCurveTo(cx + 38, cy + 16, cx + 78, cy + 26);
+    ctx.lineTo(cx + 72, cy - 30);
+    ctx.quadraticCurveTo(cx + 34, cy - 40, cx, cy - 26);
+    ctx.closePath();
+    ctx.stroke();
+    // Little sparkles/lines
+    ctx.strokeStyle = "rgba(56, 44, 34, 0.28)";
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(cx - 56, cy - 12);
+    ctx.lineTo(cx - 18, cy - 15);
+    ctx.moveTo(cx - 54, cy + 2);
+    ctx.lineTo(cx - 22, cy - 1);
+    ctx.moveTo(cx + 18, cy - 15);
+    ctx.lineTo(cx + 56, cy - 12);
+    ctx.moveTo(cx + 22, cy - 1);
+    ctx.lineTo(cx + 54, cy + 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function createSetupRightPageTexture(state = {}) {
+    const base = getCachedBlankPaperBase("right", 712, false);
+    const c = getWorkingCanvas("setupRight");
+    const ctx = c.getContext("2d");
+    ctx.drawImage(base, 0, 0);
+    const w = c.width;
+
+    const booksDisabled = state.selectedMode === "multiplayer" && state.mpAction === "join";
+    const canContinue = Boolean(state.canContinue);
+    const covers = state.bookCovers || {};
+    const chemCover = covers.chemistry || state.bookCoverImage || null;
+    const physCover = covers.physics || null;
+
+    ctx.save();
+    if (booksDisabled) ctx.globalAlpha = 0.38;
+    drawPencilShadedText(ctx, tr("setup.bookTitle", "Выбор книги"), w * 0.5 + 14, 128, 50, "center", 422);
+    ctx.restore();
+
+    // Two built-in books side-by-side
+    const cards = [
+      { id: "chemistry", title: tr("setup.bookChem", "Химия"), sub: tr("setup.factsN", "{n} фактов", { n: 25 }), x: 178, y: 214, w: 304, h: 404, img: chemCover },
+      { id: "physics", title: tr("setup.bookPhys", "Физика и Космос"), sub: tr("setup.factsN", "{n} фактов", { n: 10 }), x: 546, y: 214, w: 304, h: 404, img: physCover },
+    ];
+
+    for (const card of cards) {
+      const isSelected = !booksDisabled && state.selectedBook === card.id;
+      const isHovered = !booksDisabled && state.hovered === `book-${card.id}`;
+
+      ctx.save();
+      if (isSelected || isHovered) {
+        const pad = 16;
+        drawHatchFill(
+          ctx,
+          card.x - pad,
+          card.y - pad,
+          card.w + pad * 2,
+          card.h + pad * 2,
+          14,
+          isSelected ? 0.11 : 0.055,
+          isSelected ? 0.16 : 0.08,
+          isSelected ? 14 : 20
+        );
+        ctx.strokeStyle = isSelected ? "rgba(28, 22, 17, 0.88)" : "rgba(42, 34, 26, 0.44)";
+        ctx.lineWidth = isSelected ? 3.8 : 2.2;
+        ctx.beginPath();
+        ctx.roundRect(card.x - pad + 2, card.y - pad + 2, card.w + pad * 2 - 4, card.h + pad * 2 - 4, 14);
+        ctx.stroke();
+      }
+
+      drawCoverThumbnail(ctx, card.img, card.x, card.y, card.w, card.h, booksDisabled);
+
+      if (isSelected) {
+        const mx = card.x + card.w - 8;
+        const my = card.y + 8;
+        ctx.fillStyle = "#f4ecdc";
+        ctx.strokeStyle = "rgba(28, 22, 17, 0.90)";
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(mx, my, 24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(24, 18, 14, 0.95)";
+        ctx.lineWidth = 4.4;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(mx - 10, my + 1);
+        ctx.lineTo(mx - 2, my + 9);
+        ctx.lineTo(mx + 12, my - 9);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = booksDisabled ? "rgba(92, 86, 78, 0.62)" : "rgba(30, 23, 18, 0.92)";
+      ctx.font = `${isSelected ? "700" : "600"} 28px Georgia, "Times New Roman", serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(card.title, card.x + card.w * 0.5, card.y + card.h + 18);
+
+      ctx.fillStyle = booksDisabled ? "rgba(92, 86, 78, 0.46)" : "rgba(74, 60, 46, 0.72)";
+      ctx.font = 'italic 22px Georgia, "Times New Roman", serif';
+      ctx.fillText(card.sub, card.x + card.w * 0.5, card.y + card.h + 52);
+      ctx.restore();
+    }
 
     if (booksDisabled) {
+      ctx.save();
       ctx.font = 'italic 28px Georgia, "Times New Roman", serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      ctx.fillStyle = "rgba(92, 86, 78, 0.72)";
-      ctx.fillText("Книгу выбирает создатель комнаты", bx + bw * 0.5, by + bh + 34);
-    }
+      ctx.fillStyle = "rgba(92, 86, 78, 0.76)";
+      ctx.fillText(tr("setup.hostPicksBook", "Книгу выбирает создатель комнаты"), w * 0.5 + 14, 718);
+      ctx.restore();
+    } else {
+      // Subtle RMB hint right below the built-in books
+      ctx.save();
+      ctx.font = 'italic 21px Georgia, "Times New Roman", serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(86, 72, 56, 0.68)";
+      ctx.fillText(tr("setup.rightClickHint", "ПКМ (или долгое нажатие) по книге — сведения, факты и вопросы"), w * 0.5 + 14, 710);
+      ctx.restore();
 
-    if (isSelected) {
-      const mx = bx + bw - 8;
-      const my = by + 8;
-      ctx.fillStyle = "#f4ecdc";
-      ctx.strokeStyle = "rgba(28, 22, 17, 0.90)";
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(mx, my, 28, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      // Collapsible section: «Учебники сообщества»
+      const commX = 160;
+      const commY = 736;
+      const commW = 720;
+      const commH = 78;
+      const expanded = Boolean(state.communityExpanded);
+      const commHover = state.hovered === "community-toggle";
+      const commBooks = Array.isArray(state.communityBooks) ? state.communityBooks : [];
+      const commOffset = Math.max(0, Math.min(state.communityScrollOffset || 0, Math.max(0, commBooks.length - 3)));
 
-      ctx.strokeStyle = "rgba(24, 18, 14, 0.95)";
-      ctx.lineWidth = 5.0;
+      ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
+      if (commHover || expanded) {
+        drawHatchFill(ctx, commX, commY, commW, commH, 14, expanded ? 0.08 : 0.055, expanded ? 0.11 : 0.08, 16);
+      }
+      ctx.strokeStyle = commHover || expanded ? "rgba(30, 23, 18, 0.82)" : "rgba(48, 38, 28, 0.52)";
+      ctx.lineWidth = commHover || expanded ? 2.8 : 2.2;
       ctx.beginPath();
-      ctx.moveTo(mx - 12, my + 1);
-      ctx.lineTo(mx - 3, my + 11);
-      ctx.lineTo(mx + 14, my - 11);
+      ctx.roundRect(commX + 1, commY + 1, commW - 2, commH - 2, 14);
       ctx.stroke();
-    }
 
-    ctx.restore();
+      ctx.font = '700 32px Georgia, "Times New Roman", serif';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(26, 20, 15, 0.92)";
+      ctx.fillText(`${expanded ? "▾" : "▸"}  ${tr("setup.communityBooks", "Учебники сообщества")}`, commX + 26, commY + commH * 0.52);
+
+      ctx.font = 'italic 24px Georgia, "Times New Roman", serif';
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(74, 60, 46, 0.74)";
+      ctx.fillText(tr("setup.booksN", "{n} книг", { n: commBooks.length }), commX + commW - 26, commY + commH * 0.52);
+
+      if (expanded) {
+        const panelY = 828;
+        const panelH = 444;
+        ctx.fillStyle = "rgba(42, 34, 24, 0.03)";
+        ctx.beginPath();
+        ctx.roundRect(commX, panelY, commW, panelH, 14);
+        ctx.fill();
+
+        ctx.strokeStyle = "rgba(56, 45, 35, 0.36)";
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([10, 7]);
+        ctx.beginPath();
+        ctx.roundRect(commX + 2, panelY + 2, commW - 4, panelH - 4, 14);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (commBooks.length === 0) {
+          drawEmptyCommunityBookDoodle(ctx, commX + commW * 0.5, panelY + 114);
+
+          ctx.font = '700 30px Georgia, "Times New Roman", serif';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "rgba(38, 30, 22, 0.86)";
+          ctx.fillText(tr("setup.noCommBooks", "Пока нет учебников сообщества"), commX + commW * 0.5, panelY + 206);
+
+          ctx.font = 'italic 24px Georgia, "Times New Roman", serif';
+          ctx.fillStyle = "rgba(74, 60, 46, 0.74)";
+          ctx.fillText(tr("setup.noCommSub1", "Создайте свой учебник с фактами и тестами —"), commX + commW * 0.5, panelY + 250);
+          ctx.fillText(tr("setup.noCommSub2", "и он сразу появится здесь для всех игроков!"), commX + commW * 0.5, panelY + 282);
+        } else {
+          const rowX = commX + 18;
+          const rowW = commW - 36;
+          const rowStartY = panelY + 18;
+          const rowH = 90;
+          const rowGap = 12;
+          const commCovers = state.communityCovers || {};
+
+          for (let slot = 0; slot < 3; slot++) {
+            const idx = commOffset + slot;
+            if (idx >= commBooks.length) break;
+            const bk = commBooks[idx];
+            const ry = rowStartY + slot * (rowH + rowGap);
+            const isSel = state.selectedBook === bk.id;
+            const isHov = state.hovered === `comm-book-${slot}`;
+
+            if (isSel || isHov) {
+              drawHatchFill(ctx, rowX, ry, rowW, rowH, 12, isSel ? 0.11 : 0.06, isSel ? 0.15 : 0.08, 15);
+            }
+            ctx.strokeStyle = isSel ? "rgba(26, 20, 15, 0.90)" : isHov ? "rgba(44, 34, 26, 0.68)" : "rgba(56, 45, 35, 0.34)";
+            ctx.lineWidth = isSel ? 3.0 : 2.0;
+            ctx.beginPath();
+            ctx.roundRect(rowX + 1, ry + 1, rowW - 2, rowH - 2, 12);
+            ctx.stroke();
+
+            const thumb = commCovers instanceof Map ? commCovers.get(bk.id) : commCovers[bk.id];
+            drawCoverThumbnail(ctx, thumb || null, rowX + 12, ry + 9, 54, 72, false);
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(rowX + 80, ry, rowW - 134, rowH);
+            ctx.clip();
+            ctx.font = `${isSel ? "700" : "600"} 26px Georgia, "Times New Roman", serif`;
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "rgba(26, 20, 15, 0.94)";
+            ctx.fillText(bk.title, rowX + 82, ry + 32);
+
+            ctx.font = 'italic 20px Georgia, "Times New Roman", serif';
+            ctx.fillStyle = "rgba(74, 60, 46, 0.78)";
+            ctx.fillText(
+              tr("setup.authorPrefix", "Автор: {author} · {n} фактов", {
+                author: bk.author || tr("lobby.playerDefault", "Игрок"),
+                n: bk.factCount || bk.facts?.length || 0,
+              }),
+              rowX + 82,
+              ry + 64
+            );
+            ctx.restore();
+
+            if (isSel) {
+              ctx.font = '700 30px Georgia, serif';
+              ctx.textAlign = "right";
+              ctx.textBaseline = "middle";
+              ctx.fillStyle = "#226838";
+              ctx.fillText("✓", rowX + rowW - 18, ry + rowH * 0.52);
+            }
+          }
+
+          if (commBooks.length > 3) {
+            ctx.font = 'italic 19px Georgia, "Times New Roman", serif';
+            ctx.textAlign = "right";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "rgba(74, 60, 46, 0.66)";
+            ctx.fillText(
+              tr("setup.rangeOf", "↕ {from}–{to} из {total}", {
+                from: commOffset + 1,
+                to: Math.min(commBooks.length, commOffset + 3),
+                total: commBooks.length,
+              }),
+              commX + commW - 20,
+              panelY + 326
+            );
+          }
+        }
+
+        // Button "+ Создать учебник"
+        const cbX = 290;
+        const cbY = 1152;
+        const cbW = 460;
+        const cbH = 88;
+        const cbHover = state.hovered === "community-create";
+
+        drawHatchFill(ctx, cbX, cbY, cbW, cbH, 14, cbHover ? 0.12 : 0.055, cbHover ? 0.16 : 0.09, cbHover ? 13 : 18);
+        ctx.strokeStyle = cbHover ? "rgba(22, 17, 13, 0.92)" : "rgba(38, 30, 24, 0.68)";
+        ctx.lineWidth = cbHover ? 3.2 : 2.4;
+        ctx.beginPath();
+        ctx.roundRect(cbX + 2, cbY + 2, cbW - 4, cbH - 4, 14);
+        ctx.stroke();
+
+        ctx.font = '700 32px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = cbHover ? "rgba(18, 14, 10, 0.98)" : "rgba(28, 22, 17, 0.90)";
+        ctx.fillText(tr("setup.createBook", "+ Создать учебник"), cbX + cbW * 0.5, cbY + cbH * 0.52);
+      }
+      ctx.restore();
+    }
 
     const contX = 536;
     const contY = 1316;
@@ -1164,7 +1567,7 @@
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillStyle = contHover ? "rgba(20, 15, 11, 0.96)" : "rgba(34, 27, 21, 0.88)";
-    ctx.fillText("Продолжить", contX + 28, contY + contH * 0.51);
+    ctx.fillText(tr("setup.continue", "Продолжить").replace(/\s*→$/, ""), contX + 28, contY + contH * 0.51);
 
     const ax0 = contX + 312;
     const ax1 = contX + 354;
@@ -1187,15 +1590,351 @@
 
   // =========================================================================
   // SPREAD 2: Hand-Drawn 3D On-Book Multiplayer Lobby Textures (<2ms redraw!)
-  // Everything sits directly on the curved 3D paper with pencil hatching & ink!
+  // Scrollable left page with Book Switcher + Full Game Settings!
   // =========================================================================
+  const LOBBY_LEFT_CLIP = { x: 102, y: 278, w: 744, h: 1176 };
+
+  function computeLobbyLeftLayout(state = {}) {
+    const items = [];
+    const x0 = 118;
+    const wFull = 710;
+    let y = LOBBY_LEFT_CLIP.y + 14;
+
+    const isRedacted = (state.roomSettings?.gameMode || "classic") === "redacted";
+    const canEditTop = Boolean(state.isHost);
+
+    // 0. Match Mode Selector: «Классика» vs «Замазано» (Jackbox Party!)
+    items.push({
+      id: "mode-section",
+      kind: "mode-selector-bg",
+      label: tr("lobby.gameMode", "Режим матча"),
+      hint: isRedacted
+        ? tr("lobby.modeRedactedHint", "Jackbox-шоу: угадай замазанное слово и голосуй!")
+        : tr("lobby.modeClassicHint", "Чтение факта + тест A/B/C/D + списывание"),
+      x: x0,
+      y,
+      w: wFull,
+      h: 132,
+      interactive: false,
+    });
+    const modeBtnW = Math.floor((wFull - 36) / 2);
+    items.push({
+      id: "mode-classic",
+      kind: "mode-pill",
+      label: `📖 ${tr("lobby.modeClassic", "Классика")}`,
+      selected: !isRedacted,
+      x: x0 + 12,
+      y: y + 44,
+      w: modeBtnW,
+      h: 54,
+      disabled: !canEditTop,
+      interactive: canEditTop,
+    });
+    items.push({
+      id: "mode-redacted",
+      kind: "mode-pill",
+      label: `🖍 ${tr("lobby.modeRedacted", "Замазано")}`,
+      selected: isRedacted,
+      accent: true,
+      x: x0 + 24 + modeBtnW,
+      y: y + 44,
+      w: modeBtnW,
+      h: 54,
+      disabled: !canEditTop,
+      interactive: canEditTop,
+    });
+    y += 146;
+
+    // 1. Selected Book Card + Change Book button
+    items.push({
+      id: "book-card",
+      kind: "book-card",
+      x: x0,
+      y,
+      w: wFull,
+      h: 190,
+      interactive: false,
+    });
+    if (state.isHost) {
+      items.push({
+        id: "toggle-book-picker",
+        kind: "btn",
+        label: state.bookPickerOpen
+          ? tr("lobby.hideBooks", "✕ Скрыть книги")
+          : tr("lobby.changeBookBtn", "✎ Сменить книгу"),
+        x: x0 + 162,
+        y: y + 128,
+        w: 288,
+        h: 54,
+        interactive: true,
+      });
+    }
+    y += 206;
+
+    // Inline Book Switcher when open
+    if (state.bookPickerOpen) {
+      const books = state.availableBooks || [];
+      for (const bk of books) {
+        items.push({
+          id: `pick-book:${bk.id}`,
+          kind: "book-pick-row",
+          book: bk,
+          selected: (state.selectedBookId || "chemistry") === bk.id,
+          x: x0,
+          y,
+          w: wFull,
+          h: 82,
+          interactive: Boolean(state.isHost),
+        });
+        y += 92;
+      }
+      // Community textbooks collapsible inside lobby book switcher too!
+      items.push({
+        id: "lobby-community-create",
+        kind: "community-mini",
+        x: x0,
+        y,
+        w: wFull,
+        h: 88,
+        interactive: true,
+      });
+      y += 104;
+    }
+
+    // Divider + Heading "Настройки игры"
+    items.push({
+      id: "settings-heading",
+      kind: "section-heading",
+      label: tr("lobby.settingsTitle", "Настройки игры"),
+      sub: state.isHost
+        ? tr("lobby.hostEdits", "настраивает хост")
+        : tr("lobby.guestViews", "просмотр (меняет хост)"),
+      x: x0,
+      y,
+      w: wFull,
+      h: 58,
+      interactive: false,
+    });
+    y += 68;
+
+    const settings = state.roomSettings || {};
+    const totalRounds = Math.max(1, Math.min(15, Number(settings.totalRounds) || 7));
+    const canEdit = Boolean(state.isHost);
+
+    // 2. Rounds count stepper: [-] 7 [+]
+    items.push({
+      id: "rounds-row",
+      kind: "stepper-row",
+      label: tr("lobby.roundsCount", "Количество раундов"),
+      valueText: `${totalRounds}`,
+      x: x0,
+      y,
+      w: wFull,
+      h: 72,
+      interactive: false,
+    });
+    items.push({
+      id: "rounds-dec",
+      kind: "mini-btn",
+      label: "−",
+      x: x0 + wFull - 196,
+      y: y + 10,
+      w: 54,
+      h: 52,
+      disabled: !canEdit || totalRounds <= 1,
+      interactive: canEdit,
+    });
+    items.push({
+      id: "rounds-inc",
+      kind: "mini-btn",
+      label: "+",
+      x: x0 + wFull - 58,
+      y: y + 10,
+      w: 54,
+      h: 52,
+      disabled: !canEdit || totalRounds >= 15,
+      interactive: canEdit,
+    });
+    y += 82;
+
+    // 3. Collapsible: Per-round modifier chance
+    items.push({
+      id: "toggle-round-chances",
+      kind: "accordion",
+      label: tr("lobby.roundChances", "Шанс модификатора по раундам"),
+      expanded: Boolean(state.roundChancesExpanded),
+      badge: tr("lobby.roundShort", "{n} р.", { n: totalRounds }),
+      x: x0,
+      y,
+      w: wFull,
+      h: 64,
+      interactive: true,
+    });
+    y += 74;
+
+    if (state.roundChancesExpanded) {
+      const chances = settings.roundModifierChances || [];
+      for (let r = 0; r < totalRounds; r++) {
+        const pct = typeof chances[r] === "number" ? chances[r] : 100;
+        items.push({
+          id: `round-chance-row-${r}`,
+          kind: "chance-row",
+          roundIndex: r,
+          label: tr("lobby.roundN", "Раунд {n}", { n: r + 1 }),
+          pct,
+          x: x0 + 18,
+          y,
+          w: wFull - 18,
+          h: 58,
+          interactive: false,
+        });
+        items.push({
+          id: `round-chance-dec:${r}`,
+          kind: "mini-btn",
+          label: "−",
+          x: x0 + wFull - 204,
+          y: y + 6,
+          w: 48,
+          h: 46,
+          disabled: !canEdit || pct <= 0,
+          interactive: canEdit,
+        });
+        items.push({
+          id: `round-chance-inc:${r}`,
+          kind: "mini-btn",
+          label: "+",
+          x: x0 + wFull - 52,
+          y: y + 6,
+          w: 48,
+          h: 46,
+          disabled: !canEdit || pct >= 100,
+          interactive: canEdit,
+        });
+        y += 64;
+      }
+      y += 8;
+    }
+
+    // 4. Checkboxes: Double reading time, Double answer time, Allow cheating
+    const checks = [
+      { id: "toggle-double-read", label: tr("lobby.doubleRead", "Двойное время на чтение (×2)"), checked: Boolean(settings.doubleReadingTime) },
+      { id: "toggle-double-answer", label: tr("lobby.doubleAnswer", "Двойное время на ответ (×2)"), checked: Boolean(settings.doubleAnswerTime) },
+      { id: "toggle-allow-cheat", label: tr("lobby.allowCheating", "Разрешить списывание и байт"), checked: settings.allowCheating !== false },
+    ];
+    for (const chk of checks) {
+      items.push({
+        id: chk.id,
+        kind: "checkbox-row",
+        label: chk.label,
+        checked: chk.checked,
+        disabled: !canEdit,
+        x: x0,
+        y,
+        w: wFull,
+        h: 64,
+        interactive: canEdit,
+      });
+      y += 72;
+    }
+
+    // 5. Collapsible: Modifiers list (toggle on/off + custom chance weight!)
+    const modList = state.modifierList || [];
+    const modEnabled = settings.modifierEnabled || {};
+    const modWeights = settings.modifierWeights || {};
+    let enabledCount = 0;
+    for (const m of modList) {
+      if (modEnabled[m.id] !== false && (modWeights[m.id] ?? 100) > 0) enabledCount++;
+    }
+
+    items.push({
+      id: "toggle-modifiers-list",
+      kind: "accordion",
+      label: tr("lobby.modifiers", "Модификаторы раундов"),
+      expanded: Boolean(state.modifiersExpanded),
+      badge: `${enabledCount} / ${modList.length}`,
+      x: x0,
+      y,
+      w: wFull,
+      h: 64,
+      interactive: true,
+    });
+    y += 74;
+
+    if (state.modifiersExpanded) {
+      if (canEdit) {
+        const bw = 222;
+        items.push({ id: "mods-all-on", kind: "chip-btn", label: tr("lobby.modsAllOn", "Включить все"), x: x0, y, w: bw, h: 48, interactive: true });
+        items.push({ id: "mods-all-off", kind: "chip-btn", label: tr("lobby.modsAllOff", "Выключить все"), x: x0 + bw + 20, y, w: bw, h: 48, interactive: true });
+        items.push({ id: "mods-reset", kind: "chip-btn", label: tr("lobby.modsReset", "Сброс весов"), x: x0 + (bw + 20) * 2, y, w: bw, h: 48, interactive: true });
+        y += 60;
+      }
+
+      for (const m of modList) {
+        const isOn = modEnabled[m.id] !== false;
+        const weight = modWeights[m.id] ?? 100;
+        items.push({
+          id: `mod-toggle:${m.id}`,
+          kind: "mod-row",
+          mod: m,
+          enabled: isOn,
+          weight,
+          disabled: !canEdit,
+          x: x0,
+          y,
+          w: wFull - 208,
+          h: 78,
+          fullW: wFull,
+          interactive: canEdit,
+        });
+        items.push({
+          id: `mod-weight-dec:${m.id}`,
+          kind: "mini-btn",
+          label: "−",
+          x: x0 + wFull - 196,
+          y: y + 15,
+          w: 46,
+          h: 46,
+          disabled: !canEdit || !isOn || weight <= 0,
+          interactive: canEdit && isOn,
+        });
+        items.push({
+          id: `mod-weight-inc:${m.id}`,
+          kind: "mini-btn",
+          label: "+",
+          x: x0 + wFull - 48,
+          y: y + 15,
+          w: 46,
+          h: 46,
+          disabled: !canEdit || !isOn || weight >= 200,
+          interactive: canEdit && isOn,
+        });
+        y += 86;
+      }
+      y += 6;
+    }
+
+    // 6. Your character summary card at bottom of left scroll
+    items.push({
+      id: "self-character-card",
+      kind: "self-card",
+      x: x0,
+      y: y + 8,
+      w: wFull,
+      h: 158,
+      interactive: false,
+    });
+    y += 186;
+
+    const totalHeight = Math.max(LOBBY_LEFT_CLIP.h, y - LOBBY_LEFT_CLIP.y);
+    return { totalHeight, maxScroll: Math.max(0, totalHeight - LOBBY_LEFT_CLIP.h), items };
+  }
+
   function createLobbyLeftPageTexture(state = {}) {
     const base = getCachedBlankPaperBase("left", 751, true);
     const c = getWorkingCanvas("lobbyLeft");
     const ctx = c.getContext("2d");
     ctx.drawImage(base, 0, 0);
 
-    // If Solo mode on Spread 2: keep page clean & blank (only the top-left <- arrow)
     if (state.mode !== "multiplayer") {
       return c;
     }
@@ -1204,12 +1943,11 @@
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    // Top heading next to <- arrow: "Код комнаты" + huge 4-letter uppercase code drawn in pencil!
+    // Fixed Header: Room Code + Copy Chip
     const rawCode = state.roomCode ? state.roomCode.toUpperCase() : "";
     const displayCode = rawCode ? rawCode.split("").join(" ") : "· · · ·";
-    drawPencilShadedText(ctx, `Код: ${displayCode}`, 248, 134, 52, "left", 601);
+    drawPencilShadedText(ctx, tr("lobby.codePrefix", "Код: {code}", { code: displayCode }), 248, 134, 52, "left", 601);
 
-    // Sketched "Копировать" chip right under the code
     const cpX = 248;
     const cpY = 194;
     const cpW = 242;
@@ -1229,116 +1967,524 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "rgba(32, 25, 20, 0.88)";
-      ctx.fillText(state.copiedCode ? "Скопировано ✓" : "Копировать", cpX + cpW * 0.5, cpY + cpH * 0.52);
+      ctx.fillText(
+        state.copiedCode ? tr("lobby.copiedShort", "Скопировано ✓") : tr("lobby.copyShort", "Копировать"),
+        cpX + cpW * 0.5,
+        cpY + cpH * 0.52
+      );
     } else {
       ctx.font = 'italic 28px Georgia, "Times New Roman", serif';
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "rgba(68, 56, 44, 0.72)";
-      ctx.fillText(state.connectingText || "Создание комнаты...", cpX, cpY + 28);
+      ctx.fillText(state.connectingText || tr("lobby.creatingRoom", "Создание комнаты..."), cpX, cpY + 28);
     }
 
-    // Sketched horizontal pencil rule
+    // Scroll hint on top-right of header
+    ctx.font = 'italic 22px Georgia, "Times New Roman", serif';
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(74, 62, 50, 0.62)";
+    ctx.fillText(tr("lobby.scrollHint", "↕ колёсико мыши"), 856, 224);
+
+    // Top rule
     ctx.strokeStyle = "rgba(46, 36, 28, 0.34)";
     ctx.lineWidth = 2.0;
     ctx.beginPath();
-    ctx.moveTo(116, 294);
-    ctx.quadraticCurveTo(465, 288, 825, 296);
+    ctx.moveTo(114, 272);
+    ctx.quadraticCurveTo(470, 267, 848, 274);
     ctx.stroke();
 
-    // Selected Book preview printed directly on the paper
-    const bx = 128;
-    const by = 352;
-    const bw = 200;
-    const bh = 266;
+    // Compute scrollable layout
+    const layout = computeLobbyLeftLayout(state);
+    const scrollY = Math.max(0, Math.min(state.leftScrollY || 0, layout.maxScroll));
+    const clip = LOBBY_LEFT_CLIP;
 
-    ctx.save();
-    ctx.shadowColor = "rgba(25, 18, 12, 0.24)";
-    ctx.shadowBlur = 16;
-    ctx.shadowOffsetX = 3;
-    ctx.shadowOffsetY = 6;
-    ctx.fillStyle = "#16242f";
-    ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 7);
-    ctx.fill();
-    ctx.restore();
-
+    // Clipped scrollable region
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 7);
+    ctx.rect(clip.x, clip.y, clip.w, clip.h);
     ctx.clip();
-    const coverImg = state.bookCoverImage;
-    if (coverImg && coverImg.complete && coverImg.naturalWidth > 0) {
-      const scale = Math.max(bw / coverImg.naturalWidth, bh / coverImg.naturalHeight);
-      const dw = coverImg.naturalWidth * scale;
-      const dh = coverImg.naturalHeight * scale;
-      ctx.drawImage(coverImg, bx + (bw - dw) * 0.5, by + (bh - dh) * 0.5, dw, dh);
-    } else {
-      ctx.fillStyle = "#142636";
-      ctx.fillRect(bx, by, bw, bh);
+
+    const covers = state.bookCovers || {};
+    const selectedBookId = state.selectedBookId || "chemistry";
+    const activeBookMeta = (state.availableBooks || []).find((b) => b.id === selectedBookId) || {
+      id: "chemistry",
+      title: "Интересные факты: Химия",
+      shortTitle: "Химия",
+    };
+    const activeCover = covers[selectedBookId] || state.bookCoverImage || null;
+
+    for (const item of layout.items) {
+      const sy = item.y - scrollY;
+      if (sy + item.h < clip.y - 20 || sy > clip.y + clip.h + 20) continue;
+      const isHover = state.hovered === item.id;
+
+      if (item.kind === "mode-selector-bg") {
+        ctx.fillStyle = "rgba(42, 34, 24, 0.045)";
+        ctx.beginPath();
+        ctx.roundRect(item.x, sy, item.w, item.h, 14);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(56, 45, 35, 0.34)";
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+
+        ctx.font = '700 25px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(28, 22, 16, 0.90)";
+        ctx.fillText(item.label, item.x + 16, sy + 24);
+
+        ctx.font = 'italic 20px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = "rgba(74, 60, 46, 0.78)";
+        ctx.fillText(item.hint, item.x + 16, sy + 114);
+      } else if (item.kind === "mode-pill") {
+        ctx.save();
+        if (item.disabled && !item.selected) ctx.globalAlpha = 0.55;
+        if (item.selected || isHover) {
+          drawHatchFill(
+            ctx,
+            item.x,
+            sy,
+            item.w,
+            item.h,
+            12,
+            item.selected ? 0.13 : 0.06,
+            item.selected ? 0.18 : 0.09,
+            item.selected ? 13 : 18
+          );
+        } else {
+          ctx.fillStyle = "rgba(42, 34, 24, 0.04)";
+          ctx.beginPath();
+          ctx.roundRect(item.x, sy, item.w, item.h, 12);
+          ctx.fill();
+        }
+        ctx.strokeStyle = item.selected
+          ? item.accent
+            ? "rgba(26, 92, 54, 0.96)"
+            : "rgba(24, 18, 14, 0.92)"
+          : isHover
+          ? "rgba(44, 34, 26, 0.72)"
+          : "rgba(56, 45, 35, 0.38)";
+        ctx.lineWidth = item.selected ? 3.2 : 2.0;
+        ctx.beginPath();
+        ctx.roundRect(item.x + 1, sy + 1, item.w - 2, item.h - 2, 12);
+        ctx.stroke();
+
+        ctx.font = `${item.selected ? "700" : "600"} 26px Georgia, "Times New Roman", serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = item.selected && item.accent ? "#1a5c36" : "rgba(24, 18, 14, 0.94)";
+        ctx.fillText(item.label, item.x + item.w * 0.5, sy + item.h * 0.52);
+        ctx.restore();
+      } else if (item.kind === "book-card") {
+        drawCoverThumbnail(ctx, activeCover, item.x + 4, sy + 6, 134, 178, false);
+        const tx = item.x + 162;
+        ctx.font = '600 21px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = "rgba(74, 60, 46, 0.68)";
+        ctx.fillText(tr("lobby.selectedBookCaps", "ВЫБРАННАЯ КНИГА"), tx, sy + 8);
+
+        ctx.font = '700 31px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = "rgba(26, 20, 15, 0.94)";
+        const dispTitle =
+          activeBookMeta.id === "chemistry" && isUiEn()
+            ? "Fun Facts: Chemistry"
+            : activeBookMeta.id === "physics" && isUiEn()
+            ? "Fun Facts: Physics & Space"
+            : activeBookMeta.title;
+        const tParts = dispTitle.split(":");
+        if (tParts.length >= 2) {
+          ctx.fillText(`${tParts[0]}:`, tx, sy + 38);
+          ctx.fillText(tParts.slice(1).join(":").trim(), tx, sy + 74);
+        } else {
+          ctx.fillText(dispTitle, tx, sy + 44);
+        }
+
+        if (!state.isHost) {
+          ctx.font = 'italic 23px Georgia, "Times New Roman", serif';
+          ctx.fillStyle = "rgba(68, 56, 44, 0.78)";
+          ctx.fillText(tr("lobby.memberRole", "Участник комнаты"), tx, sy + 132);
+        }
+      } else if (item.kind === "btn") {
+        drawHatchFill(ctx, item.x, sy, item.w, item.h, 11, isHover ? 0.12 : 0.055, isHover ? 0.15 : 0.08, isHover ? 13 : 18);
+        ctx.strokeStyle = isHover ? "rgba(22, 17, 13, 0.92)" : "rgba(42, 34, 26, 0.64)";
+        ctx.lineWidth = isHover ? 2.8 : 2.1;
+        ctx.beginPath();
+        ctx.roundRect(item.x + 1, sy + 1, item.w - 2, item.h - 2, 11);
+        ctx.stroke();
+
+        ctx.font = '700 25px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.92)";
+        ctx.fillText(item.label, item.x + item.w * 0.5, sy + item.h * 0.52);
+      } else if (item.kind === "book-pick-row") {
+        if (item.selected || isHover) {
+          drawHatchFill(ctx, item.x, sy, item.w, item.h, 12, item.selected ? 0.11 : 0.06, item.selected ? 0.15 : 0.08, 15);
+        }
+        ctx.strokeStyle = item.selected ? "rgba(26, 20, 15, 0.88)" : isHover ? "rgba(44, 34, 26, 0.65)" : "rgba(56, 45, 35, 0.34)";
+        ctx.lineWidth = item.selected ? 3.0 : 2.0;
+        ctx.beginPath();
+        ctx.roundRect(item.x + 1, sy + 1, item.w - 2, item.h - 2, 12);
+        ctx.stroke();
+
+        const thumb = covers[item.book.id] || null;
+        drawCoverThumbnail(ctx, thumb, item.x + 14, sy + 9, 48, 64, false);
+
+        ctx.font = `${item.selected ? "700" : "600"} 26px Georgia, "Times New Roman", serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.94)";
+        const rowTitle =
+          item.book.id === "chemistry" && isUiEn()
+            ? "Fun Facts: Chemistry"
+            : item.book.id === "physics" && isUiEn()
+            ? "Fun Facts: Physics & Space"
+            : item.book.title;
+        ctx.fillText(rowTitle, item.x + 78, sy + 32);
+
+        ctx.font = 'italic 21px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = "rgba(74, 60, 46, 0.74)";
+        ctx.fillText(tr("setup.factsN", "{n} фактов", { n: item.book.factCount || 25 }), item.x + 78, sy + 60);
+
+        if (item.selected) {
+          ctx.font = '700 28px Georgia, serif';
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#226838";
+          ctx.fillText("✓", item.x + item.w - 22, sy + item.h * 0.52);
+        }
+      } else if (item.kind === "community-mini") {
+        ctx.save();
+        if (isHover) drawHatchFill(ctx, item.x, sy, item.w, item.h, 12, 0.06, 0.08, 18);
+        ctx.strokeStyle = "rgba(56, 45, 35, 0.40)";
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.roundRect(item.x + 1, sy + 1, item.w - 2, item.h - 2, 12);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.font = '700 24px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(42, 34, 26, 0.86)";
+        ctx.fillText(tr("lobby.createCommTitle", "Создать свой учебник сообщества"), item.x + 18, sy + 30);
+
+        ctx.font = 'italic 20px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = "rgba(74, 60, 46, 0.74)";
+        ctx.fillText(tr("lobby.createCommRmbHint", "ПКМ по любой книге — просмотр фактов и вопросов"), item.x + 18, sy + 60);
+
+        ctx.font = '700 24px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "right";
+        ctx.fillStyle = "rgba(32, 24, 18, 0.88)";
+        ctx.fillText(tr("lobby.createBtnShort", "+ Создать"), item.x + item.w - 18, sy + item.h * 0.5);
+        ctx.restore();
+      } else if (item.kind === "section-heading") {
+        ctx.strokeStyle = "rgba(46, 36, 28, 0.28)";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(item.x, sy + 2);
+        ctx.quadraticCurveTo(item.x + item.w * 0.5, sy - 2, item.x + item.w, sy + 3);
+        ctx.stroke();
+
+        drawPencilShadedText(ctx, item.label, item.x, sy + 34, 34, "left", 619);
+
+        if (item.sub) {
+          ctx.font = 'italic 21px Georgia, "Times New Roman", serif';
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "rgba(74, 60, 46, 0.68)";
+          ctx.fillText(item.sub, item.x + item.w, sy + 36);
+        }
+      } else if (item.kind === "stepper-row") {
+        ctx.fillStyle = "rgba(42, 34, 24, 0.035)";
+        ctx.beginPath();
+        ctx.roundRect(item.x, sy, item.w, item.h, 12);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(56, 45, 35, 0.28)";
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.font = '600 28px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.92)";
+        ctx.fillText(item.label, item.x + 20, sy + item.h * 0.52);
+
+        ctx.font = '700 32px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.96)";
+        ctx.fillText(item.valueText, item.x + item.w - 100, sy + item.h * 0.52);
+      } else if (item.kind === "mini-btn") {
+        ctx.save();
+        if (item.disabled) ctx.globalAlpha = 0.34;
+        if (isHover && !item.disabled) {
+          drawHatchFill(ctx, item.x, sy, item.w, item.h, 10, 0.12, 0.16, 12);
+        } else {
+          ctx.fillStyle = "rgba(42, 34, 24, 0.06)";
+          ctx.beginPath();
+          ctx.roundRect(item.x, sy, item.w, item.h, 10);
+          ctx.fill();
+        }
+        ctx.strokeStyle = isHover && !item.disabled ? "rgba(24, 18, 14, 0.92)" : "rgba(46, 36, 28, 0.56)";
+        ctx.lineWidth = isHover && !item.disabled ? 2.6 : 1.9;
+        ctx.beginPath();
+        ctx.roundRect(item.x + 1, sy + 1, item.w - 2, item.h - 2, 10);
+        ctx.stroke();
+
+        ctx.font = '700 30px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(24, 18, 14, 0.94)";
+        ctx.fillText(item.label, item.x + item.w * 0.5, sy + item.h * 0.52);
+        ctx.restore();
+      } else if (item.kind === "accordion") {
+        if (item.expanded || isHover) {
+          drawHatchFill(ctx, item.x, sy, item.w, item.h, 12, item.expanded ? 0.08 : 0.055, item.expanded ? 0.11 : 0.08, 16);
+        }
+        ctx.strokeStyle = item.expanded || isHover ? "rgba(30, 23, 18, 0.78)" : "rgba(52, 42, 32, 0.44)";
+        ctx.lineWidth = item.expanded || isHover ? 2.4 : 1.9;
+        ctx.beginPath();
+        ctx.roundRect(item.x + 1, sy + 1, item.w - 2, item.h - 2, 12);
+        ctx.stroke();
+
+        ctx.font = '700 26px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.92)";
+        ctx.fillText(`${item.expanded ? "▾" : "▸"}  ${item.label}`, item.x + 18, sy + item.h * 0.52);
+
+        if (item.badge) {
+          ctx.font = 'italic 22px Georgia, "Times New Roman", serif';
+          ctx.textAlign = "right";
+          ctx.fillStyle = "rgba(74, 60, 46, 0.74)";
+          ctx.fillText(item.badge, item.x + item.w - 18, sy + item.h * 0.52);
+        }
+      } else if (item.kind === "chance-row") {
+        ctx.strokeStyle = "rgba(56, 45, 35, 0.18)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(item.x, sy + item.h);
+        ctx.lineTo(item.x + item.w, sy + item.h);
+        ctx.stroke();
+
+        ctx.font = '600 24px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(32, 24, 18, 0.90)";
+        ctx.fillText(item.label, item.x + 8, sy + item.h * 0.52);
+
+        // Mini pencil progress bar
+        const barX = item.x + 148;
+        const barW = 290;
+        const barY = sy + item.h * 0.5 - 7;
+        const barH = 14;
+        ctx.fillStyle = "rgba(42, 34, 24, 0.09)";
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, barW, barH, 7);
+        ctx.fill();
+        if (item.pct > 0) {
+          ctx.fillStyle = "rgba(62, 108, 66, 0.74)";
+          ctx.beginPath();
+          ctx.roundRect(barX, barY, Math.max(8, (barW * item.pct) / 100), barH, 7);
+          ctx.fill();
+        }
+        ctx.strokeStyle = "rgba(42, 34, 24, 0.34)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, barW, barH, 7);
+        ctx.stroke();
+
+        ctx.font = '700 24px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.94)";
+        ctx.fillText(`${item.pct}%`, item.x + item.w - 104, sy + item.h * 0.52);
+      } else if (item.kind === "checkbox-row") {
+        ctx.save();
+        if (item.disabled) ctx.globalAlpha = 0.72;
+        if (isHover && !item.disabled) {
+          drawHatchFill(ctx, item.x, sy, item.w, item.h, 12, 0.06, 0.08, 18);
+        }
+        ctx.strokeStyle = isHover && !item.disabled ? "rgba(30, 23, 18, 0.65)" : "rgba(56, 45, 35, 0.24)";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(item.x + 1, sy + 1, item.w - 2, item.h - 2, 12);
+        ctx.stroke();
+
+        // Hand-drawn square checkbox
+        const bx = item.x + 18;
+        const by = sy + item.h * 0.5 - 16;
+        const bs = 32;
+        ctx.fillStyle = item.checked ? "rgba(46, 98, 54, 0.16)" : "rgba(42, 34, 24, 0.03)";
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bs, bs, 7);
+        ctx.fill();
+        ctx.strokeStyle = item.checked ? "rgba(30, 82, 40, 0.90)" : "rgba(48, 38, 28, 0.62)";
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+
+        if (item.checked) {
+          ctx.strokeStyle = "rgba(24, 78, 36, 0.96)";
+          ctx.lineWidth = 4.2;
+          ctx.beginPath();
+          ctx.moveTo(bx + 6, by + 16);
+          ctx.lineTo(bx + 13, by + 24);
+          ctx.lineTo(bx + 26, by + 7);
+          ctx.stroke();
+        }
+
+        ctx.font = `${item.checked ? "700" : "600"} 26px Georgia, "Times New Roman", serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.92)";
+        ctx.fillText(item.label, item.x + 66, sy + item.h * 0.52);
+        ctx.restore();
+      } else if (item.kind === "chip-btn") {
+        drawHatchFill(ctx, item.x, sy, item.w, item.h, 10, isHover ? 0.11 : 0.05, isHover ? 0.14 : 0.075, 16);
+        ctx.strokeStyle = isHover ? "rgba(24, 18, 14, 0.88)" : "rgba(48, 38, 28, 0.50)";
+        ctx.lineWidth = isHover ? 2.4 : 1.8;
+        ctx.beginPath();
+        ctx.roundRect(item.x + 1, sy + 1, item.w - 2, item.h - 2, 10);
+        ctx.stroke();
+
+        ctx.font = '600 22px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.90)";
+        ctx.fillText(item.label, item.x + item.w * 0.5, sy + item.h * 0.52);
+      } else if (item.kind === "mod-row") {
+        ctx.save();
+        const fw = item.fullW || item.w;
+        if (!item.enabled) ctx.globalAlpha = 0.52;
+        if (isHover && !item.disabled) {
+          drawHatchFill(ctx, item.x, sy, fw, item.h, 11, 0.06, 0.08, 18);
+        }
+        ctx.strokeStyle = item.enabled ? "rgba(48, 38, 28, 0.28)" : "rgba(56, 45, 35, 0.16)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(item.x + 1, sy + 1, fw - 2, item.h - 2, 11);
+        ctx.stroke();
+
+        // Checkbox
+        const bx = item.x + 14;
+        const by = sy + 23;
+        const bs = 30;
+        ctx.fillStyle = item.enabled ? "rgba(46, 98, 54, 0.15)" : "transparent";
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bs, bs, 6);
+        ctx.fill();
+        ctx.strokeStyle = item.enabled ? "rgba(30, 82, 40, 0.88)" : "rgba(56, 45, 35, 0.55)";
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        if (item.enabled) {
+          ctx.strokeStyle = "rgba(24, 78, 36, 0.95)";
+          ctx.lineWidth = 3.8;
+          ctx.beginPath();
+          ctx.moveTo(bx + 5, by + 15);
+          ctx.lineTo(bx + 12, by + 22);
+          ctx.lineTo(bx + 24, by + 7);
+          ctx.stroke();
+        }
+
+        // Mod Name + shortDesc clipped before weight stepper
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(item.x + 56, sy, fw - 262, item.h);
+        ctx.clip();
+        ctx.font = '700 24px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.94)";
+        ctx.fillText(item.mod.name, item.x + 58, sy + 12);
+
+        ctx.font = 'italic 19px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = "rgba(74, 60, 46, 0.76)";
+        ctx.fillText(item.mod.shortDesc, item.x + 58, sy + 44);
+        ctx.restore();
+
+        // Weight label between - and +
+        ctx.font = '700 22px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = item.enabled ? "rgba(26, 20, 15, 0.92)" : "rgba(86, 74, 62, 0.55)";
+        ctx.fillText(`${item.weight}%`, item.x + fw - 99, sy + item.h * 0.5);
+        ctx.restore();
+      } else if (item.kind === "self-card") {
+        ctx.strokeStyle = "rgba(46, 36, 28, 0.24)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(item.x, sy + 4);
+        ctx.quadraticCurveTo(item.x + item.w * 0.5, sy, item.x + item.w, sy + 5);
+        ctx.stroke();
+
+        ctx.font = '600 22px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = "rgba(68, 56, 44, 0.66)";
+        ctx.fillText(tr("lobby.yourCharCaps", "ВАШ ПЕРСОНАЖ"), item.x + 6, sy + 20);
+
+        const self = state.selfPlayer;
+        const selfColor = self?.color || "#c43e3a";
+        const selfShape = self?.shape || "circle";
+        const selfName = self?.name || state.localName || tr("lobby.playerDefault", "Игрок");
+
+        drawPencilFigure(ctx, selfShape, selfColor, item.x + 48, sy + 104, 34);
+
+        ctx.font = '700 36px Georgia, "Times New Roman", serif';
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(26, 20, 15, 0.94)";
+        ctx.fillText(selfName.slice(0, 18), item.x + 106, sy + 90);
+
+        ctx.font = 'italic 24px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = "rgba(64, 52, 42, 0.78)";
+        ctx.fillText(`${state.selfShapeName || "Круг"} · ${state.selfColorName || "Алый"}`, item.x + 106, sy + 132);
+      }
     }
+
     ctx.restore();
 
-    // Book title & role hand-written right beside the cover
-    const tx = 362;
-    ctx.font = '600 24px Georgia, "Times New Roman", serif';
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillStyle = "rgba(68, 56, 44, 0.66)";
-    ctx.fillText("ВЫБРАННАЯ КНИГА", tx, by + 18);
+    // Subtle top/bottom fade masks when scrolled
+    if (scrollY > 4) {
+      const topFade = ctx.createLinearGradient(0, clip.y, 0, clip.y + 28);
+      topFade.addColorStop(0, "rgba(244, 236, 220, 0.92)");
+      topFade.addColorStop(1, "rgba(244, 236, 220, 0)");
+      ctx.fillStyle = topFade;
+      ctx.fillRect(clip.x, clip.y, clip.w, 28);
+    }
+    if (scrollY < layout.maxScroll - 4) {
+      const botFade = ctx.createLinearGradient(0, clip.y + clip.h - 32, 0, clip.y + clip.h);
+      botFade.addColorStop(0, "rgba(244, 236, 220, 0)");
+      botFade.addColorStop(1, "rgba(244, 236, 220, 0.92)");
+      ctx.fillStyle = botFade;
+      ctx.fillRect(clip.x, clip.y + clip.h - 32, clip.w, 32);
+    }
 
-    ctx.font = '700 36px Georgia, "Times New Roman", serif';
-    ctx.fillStyle = "rgba(28, 22, 17, 0.92)";
-    ctx.fillText("Интересные факты:", tx, by + 62);
-    ctx.fillText("Химия", tx, by + 108);
+    // Sketched scrollbar on the right edge of left page
+    if (layout.maxScroll > 2) {
+      const sbX = 860;
+      const trackTop = clip.y + 18;
+      const trackBot = clip.y + clip.h - 18;
+      const trackH = trackBot - trackTop;
 
-    // Role sketched pill
-    const roleLabel = state.isHost ? "Создатель комнаты" : "Участник комнаты";
-    ctx.font = 'italic 26px Georgia, "Times New Roman", serif';
-    ctx.fillStyle = "rgba(56, 44, 34, 0.84)";
-    ctx.fillText(roleLabel, tx, by + 178);
-    ctx.strokeStyle = "rgba(56, 44, 34, 0.34)";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(tx, by + 214);
-    ctx.lineTo(tx + 290, by + 214);
-    ctx.stroke();
+      ctx.strokeStyle = "rgba(56, 45, 35, 0.20)";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(sbX, trackTop);
+      ctx.lineTo(sbX, trackBot);
+      ctx.stroke();
 
-    // Your character section sketched cleanly below
-    const selfY = 710;
-    ctx.strokeStyle = "rgba(46, 36, 28, 0.24)";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(116, selfY - 34);
-    ctx.quadraticCurveTo(465, selfY - 39, 825, selfY - 32);
-    ctx.stroke();
-
-    ctx.font = '600 24px Georgia, "Times New Roman", serif';
-    ctx.fillStyle = "rgba(68, 56, 44, 0.66)";
-    ctx.fillText("ВАШ ПЕРСОНАЖ", 128, selfY);
-
-    const self = state.selfPlayer;
-    const selfColor = self?.color || "#c43e3a";
-    const selfShape = self?.shape || "circle";
-    const selfName = self?.name || state.localName || "Игрок";
-
-    drawPencilFigure(ctx, selfShape, selfColor, 174, selfY + 96, 38);
-
-    ctx.font = '700 42px Georgia, "Times New Roman", serif';
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "rgba(26, 20, 15, 0.94)";
-    ctx.fillText(selfName.slice(0, 18), 240, selfY + 80);
-
-    ctx.font = 'italic 28px Georgia, "Times New Roman", serif';
-    ctx.fillStyle = "rgba(64, 52, 42, 0.78)";
-    ctx.fillText(`${state.selfShapeName || "Круг"} · ${state.selfColorName || "Алый"}`, 240, selfY + 128);
-
-    // Bottom subtle pencil hint
-    ctx.font = 'italic 25px Georgia, "Times New Roman", serif';
-    ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = "rgba(74, 62, 50, 0.68)";
-    ctx.fillText("Поделитесь 4-значным кодом — играть можно", 128, 1348);
-    ctx.fillText("и из браузера, и из клиента .exe.", 128, 1386);
+      const ratio = clip.h / layout.totalHeight;
+      const thumbH = Math.max(58, trackH * ratio);
+      const thumbY = trackTop + (trackH - thumbH) * (scrollY / layout.maxScroll);
+      ctx.strokeStyle = "rgba(42, 34, 26, 0.65)";
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(sbX, thumbY);
+      ctx.lineTo(sbX, thumbY + thumbH);
+      ctx.stroke();
+    }
 
     ctx.restore();
     return c;
@@ -1368,7 +2514,7 @@
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(68, 56, 44, 0.72)";
-    ctx.fillText("Ваше имя", nameX, nameLabelY);
+    ctx.fillText(tr("lobby.yourName", "Ваше имя"), nameX, nameLabelY);
 
     if (state.nameFocused) {
       drawHatchFill(ctx, nameX - 10, 126, nameW + 16, 66, 10, 0.055, 0.07, 18);
@@ -1377,7 +2523,7 @@
     const displayName = state.nameDraft !== undefined ? state.nameDraft : (state.selfPlayer?.name || "");
     ctx.font = '700 42px Georgia, "Times New Roman", serif';
     ctx.fillStyle = displayName ? "rgba(24, 18, 14, 0.94)" : "rgba(86, 74, 62, 0.45)";
-    const textShown = displayName || "Введите имя...";
+    const textShown = displayName || tr("lobby.enterName", "Введите имя...");
     ctx.fillText(textShown.slice(0, 20), nameX + 4, 158);
 
     // Caret bar when typing in name field
@@ -1453,7 +2599,7 @@
     const scrollOffset = Math.max(0, Math.min(state.scrollOffset || 0, Math.max(0, players.length - visibleCount)));
 
     // Section heading "Участники" + counter
-    drawPencilShadedText(ctx, "Участники", 148, 266, 42, "left", 612);
+    drawPencilShadedText(ctx, tr("lobby.players", "Участники"), 148, 266, 42, "left", 612);
 
     ctx.font = '700 32px Georgia, "Times New Roman", serif';
     ctx.textAlign = "right";
@@ -1472,7 +2618,7 @@
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "rgba(86, 74, 62, 0.68)";
-      ctx.fillText("Подключение к комнате...", listX, listY + 60);
+      ctx.fillText(tr("lobby.connectingRoom", "Подключение к комнате..."), listX, listY + 60);
     } else {
       for (let slot = 0; slot < visibleCount; slot++) {
         const idx = scrollOffset + slot;
@@ -1527,13 +2673,14 @@
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillStyle = kbHover ? "#f7f0e2" : "#93231f";
-          ctx.fillText("Кик", kbX + kbW * 0.5, kbY + kbH * 0.52);
+          ctx.fillText(tr("lobby.kick", "Кик"), kbX + kbW * 0.5, kbY + kbH * 0.52);
           rightCursor = kbX - 16;
         }
 
         // Player live ping (ms) on the right side of the row
         const hasPing = typeof p.pingMs === "number" && isFinite(p.pingMs);
-        const pingText = hasPing ? `${Math.round(p.pingMs)} мс` : "— мс";
+        const msLbl = tr("lobby.ms", "мс");
+        const pingText = hasPing ? `${Math.round(p.pingMs)} ${msLbl}` : `— ${msLbl}`;
         const pingColor = !hasPing
           ? "rgba(86, 74, 62, 0.56)"
           : p.pingMs < 90
@@ -1553,8 +2700,9 @@
           ctx.textAlign = "right";
           ctx.textBaseline = "middle";
           ctx.fillStyle = "rgba(74, 62, 50, 0.70)";
-          ctx.fillText("(вы)", rightCursor, ry + rowH * 0.52);
-          rightCursor -= 54;
+          const youLbl = tr("lobby.youTag", "(вы)");
+          ctx.fillText(youLbl, rightCursor, ry + rowH * 0.52);
+          rightCursor -= ctx.measureText(youLbl).width + 14;
         }
 
         if (isHostRow) {
@@ -1577,7 +2725,7 @@
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         ctx.fillStyle = "rgba(26, 20, 15, 0.92)";
-        ctx.fillText((p.name || "Игрок").slice(0, 20), nameX, ry + rowH * 0.51);
+        ctx.fillText((p.name || tr("lobby.playerDefault", "Игрок")).slice(0, 20), nameX, ry + rowH * 0.51);
         ctx.restore();
       }
 
@@ -1658,7 +2806,7 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = sgHover ? "rgba(18, 14, 10, 0.98)" : "rgba(28, 22, 17, 0.90)";
-      ctx.fillText("Начать игру", sgX + sgW * 0.5, sgY + sgH * 0.52);
+      ctx.fillText(tr("lobby.startGame", "Начать игру"), sgX + sgW * 0.5, sgY + sgH * 0.52);
 
       ctx.restore();
     } else {
@@ -1667,7 +2815,7 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "rgba(68, 56, 44, 0.68)";
-      ctx.fillText("Ожидание начала игры от хоста...", 516, 1364);
+      ctx.fillText(tr("lobby.waitHost", "Ожидание начала игры от хоста..."), 516, 1364);
       ctx.restore();
     }
   }
@@ -1681,7 +2829,7 @@
     const takenCheck = state.isSkinTakenFn || (() => false);
 
     // Heading "Скин персонажа" + sketched close X on right
-    drawPencilShadedText(ctx, "Скин персонажа", 148, 272, 42, "left", 633);
+    drawPencilShadedText(ctx, tr("lobby.skinTitle", "Скин персонажа"), 148, 272, 42, "left", 633);
 
     const clCx = 856;
     const clCy = 272;
@@ -1722,7 +2870,7 @@
     ctx.font = '600 26px Georgia, "Times New Roman", serif';
     ctx.textAlign = "left";
     ctx.fillStyle = "rgba(68, 56, 44, 0.74)";
-    ctx.fillText("ЦВЕТ СКИНА", 148, 524);
+    ctx.fillText(tr("lobby.skinColorCaps", "ЦВЕТ СКИНА"), 148, 524);
 
     const cStartX = 148;
     const cStartY = 558;
@@ -1779,7 +2927,7 @@
     ctx.font = '600 26px Georgia, "Times New Roman", serif';
     ctx.textAlign = "left";
     ctx.fillStyle = "rgba(68, 56, 44, 0.74)";
-    ctx.fillText("ФОРМА ФИГУРЫ", 148, 836);
+    ctx.fillText(tr("lobby.skinShapeCaps", "ФОРМА ФИГУРЫ"), 148, 836);
 
     const sStartX = 148;
     const sStartY = 870;
@@ -1818,7 +2966,7 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "rgba(28, 22, 17, 0.90)";
-      ctx.fillText(shp.name, gx + sW * 0.5, gy + 142);
+      ctx.fillText(isUiEn() ? (shp.nameEn || shp.name) : shp.name, gx + sW * 0.5, gy + 142);
       ctx.restore();
 
       if (taken) {
@@ -1826,7 +2974,7 @@
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = "#93231f";
-        ctx.fillText("Занято", gx + sW * 0.5, gy + 142);
+        ctx.fillText(tr("lobby.taken", "Занято"), gx + sW * 0.5, gy + 142);
       }
     }
 
@@ -1923,5 +3071,7 @@
     createSetupRightPageTexture,
     createLobbyLeftPageTexture,
     createLobbyRightPageTexture,
+    computeLobbyLeftLayout,
+    LOBBY_LEFT_CLIP,
   };
 })(window);

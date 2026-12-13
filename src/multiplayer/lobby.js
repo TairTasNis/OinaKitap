@@ -1,8 +1,17 @@
 import { clamp } from "../shared/easing.js";
 import { showToast } from "../shared/toast.js";
+import { sound } from "../audio/sound-engine.js";
+import { attachLongPressContextMenu } from "../shared/long-press.js";
 import { MAX_PLAYERS } from "./firebase-client.js";
-import { getCachedOrDefaultBook, buildMatchSchedule } from "../gameplay/books-repository.js";
-import { TOTAL_ROUNDS } from "../gameplay/modifiers.js";
+import { BOOK_LIST } from "../gamemode/books.js";
+import { getCachedOrDefaultBook, buildMatchSchedule, fetchBookContent } from "../gameplay/books-repository.js";
+import { MODIFIER_LIST } from "../gameplay/modifiers.js";
+import {
+  MIN_ROUNDS,
+  MAX_ROUNDS,
+  createDefaultRoomSettings,
+  normalizeRoomSettings,
+} from "./room-settings.js";
 import {
   SKIN_COLORS,
   SKIN_SHAPES,
@@ -12,9 +21,11 @@ import {
 } from "./skins.js";
 
 const VISIBLE_PLAYER_ROWS = 8;
+const LEFT_POOL_SIZE = 72;
 
 const LOBBY_UV = {
   copyCode: { side: "left", u0: 248 / 1024, v0: 194 / 1536, u1: 490 / 1024, v1: 250 / 1536, padX: 4, padY: 4 },
+  leftScrollZone: { side: "left", u0: 96 / 1024, v0: 274 / 1536, u1: 878 / 1024, v1: 1462 / 1536 },
   playerName: { side: "right", u0: 138 / 1024, v0: 120 / 1536, u1: 706 / 1024, v1: 196 / 1536, padX: 2, padY: 2 },
   hangerBtn: { side: "right", u0: 766 / 1024, v0: 90 / 1536, u1: 882 / 1024, v1: 206 / 1536, padX: 4, padY: 4 },
   scrollZone: { side: "right", u0: 140 / 1024, v0: 318 / 1536, u1: 896 / 1024, v1: 1244 / 1536 },
@@ -25,8 +36,11 @@ const LOBBY_UV = {
 };
 
 /**
- * Controls Spread 2: 3D on-paper Multiplayer Lobby (4-letter room code, copy button,
- * live nickname editor, scrollable 16-player list, Admin kick, and Hanger skin picker).
+ * Controls Spread 2: 3D on-paper Multiplayer Lobby:
+ *  - Left page: scrollable via mouse wheel with Book Switcher + Full Match Settings
+ *    (rounds count, per-round modifier chances, x2 reading/answer timers, cheating toggle,
+ *     enable/disable & custom weights for all 14 modifiers)
+ *  - Right page: live nickname editor, scrollable 16-player list, Admin kick, Hanger skin picker
  */
 export function createMultiplayerLobbyController({
   scene,
@@ -35,6 +49,10 @@ export function createMultiplayerLobbyController({
   onForceReturnSpread0,
   onStartGame,
   onPlayersChanged,
+  onRoomCodeReady,
+  onOpenEditor,
+  onInspectBook,
+  onRedactedUpdate,
 }) {
   const btnCopyCode = document.getElementById("btn-copy-code");
   const inputPlayerName = document.getElementById("input-player-name");
@@ -48,6 +66,8 @@ export function createMultiplayerLobbyController({
   let activeSpreadMode = null; // 'multiplayer' | 'solo' | null
   let activeConnectSeq = 0;
   let bookCoverImage = null;
+  const bookCovers = {};
+  let communityBooks = [];
 
   const state = {
     hovered: null,
@@ -57,13 +77,37 @@ export function createMultiplayerLobbyController({
     nameDraft: "",
     nameFocused: false,
     scrollOffset: 0,
+    leftScrollY: 0,
+    bookPickerOpen: false,
+    roundChancesExpanded: false,
+    modifiersExpanded: false,
+    pendingBookId: "chemistry",
+    localSettings: createDefaultRoomSettings(),
     skinPickerOpen: false,
     skinError: "",
     isHostPending: false,
     pendingCode: "",
   };
 
-  // Переиспользуемые хитбоксы (создаются один раз при старте -> 0 DOM-мутаций при кликах!)
+  // Left-page scroll zone (captures wheel everywhere on the left page!)
+  const lobbyLeftScrollZone = document.createElement("div");
+  lobbyLeftScrollZone.className = "book-hotspot book-scroll-zone";
+  lobbyLeftScrollZone.setAttribute("aria-hidden", "true");
+  dynamicLobbyHost.appendChild(lobbyLeftScrollZone);
+
+  // Reusable button pool for scrollable Left Page controls (0 DOM mutations on scroll/click!)
+  const leftPoolButtons = [];
+  for (let i = 0; i < LEFT_POOL_SIZE; i++) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "book-hotspot";
+    b.tabIndex = -1;
+    b.dataset.actionId = "";
+    dynamicLobbyHost.appendChild(b);
+    leftPoolButtons.push(b);
+  }
+
+  // Reusable right-page hitboxes
   const kickButtons = [];
   const skinColorButtons = [];
   const skinShapeButtons = [];
@@ -108,6 +152,41 @@ export function createMultiplayerLobbyController({
     skinShapeButtons.push(b);
   }
 
+  function getActiveRoomSettings() {
+    if (mp.roomData?.settings) {
+      return normalizeRoomSettings(mp.roomData.settings);
+    }
+    return normalizeRoomSettings(state.localSettings);
+  }
+
+  function getActiveBookId() {
+    return mp.roomData?.bookId || state.pendingBookId || "chemistry";
+  }
+
+  let settingsSyncTimer = null;
+  function commitHostSettings(mutator) {
+    if (!mp.isHost && !state.isHostPending) {
+      showToast("Настройки может менять только хост комнаты", 2200);
+      return;
+    }
+    const next = normalizeRoomSettings(getActiveRoomSettings());
+    mutator(next);
+    state.localSettings = next;
+    if (mp.roomData) {
+      mp.roomData.settings = next;
+    }
+    sound.playUiClick();
+    refresh(true, "left");
+    updateHotspots();
+
+    if (mp.roomCode && mp.isHost) {
+      if (settingsSyncTimer) clearTimeout(settingsSyncTimer);
+      settingsSyncTimer = setTimeout(() => {
+        mp.updateRoomSettings(state.localSettings);
+      }, 90);
+    }
+  }
+
   function buildDrawState() {
     const players = mp.roomData ? mp.playersList : [];
     const self = mp.selfPlayer;
@@ -117,13 +196,23 @@ export function createMultiplayerLobbyController({
     const curColor = self?.color || SKIN_COLORS[0].hex;
     const curShape = self?.shape || SKIN_SHAPES[0].id;
     const playersMap = mp.roomData?.players || {};
+    const roomSettings = getActiveRoomSettings();
 
-    return {
+    const ds = {
       mode: activeSpreadMode,
       roomCode: mp.roomCode || state.pendingCode || "",
       connectingText: state.connectingText,
       copiedCode: state.copiedCode,
       bookCoverImage,
+      bookCovers,
+      availableBooks: [...BOOK_LIST, ...communityBooks],
+      selectedBookId: getActiveBookId(),
+      bookPickerOpen: state.bookPickerOpen,
+      roundChancesExpanded: state.roundChancesExpanded,
+      modifiersExpanded: state.modifiersExpanded,
+      roomSettings,
+      modifierList: MODIFIER_LIST,
+      leftScrollY: state.leftScrollY,
       isHost: mp.roomData ? mp.isHost : state.isHostPending,
       hostId: mp.roomData?.hostId || mp.playerId,
       selfId: mp.playerId,
@@ -143,6 +232,13 @@ export function createMultiplayerLobbyController({
       hovered: state.hovered,
       isSkinTakenFn: (col, shp) => isSkinTaken(playersMap, mp.playerId, col, shp),
     };
+
+    if (window.BookTextures?.computeLobbyLeftLayout) {
+      const lay = window.BookTextures.computeLobbyLeftLayout(ds);
+      state.leftScrollY = clamp(state.leftScrollY, 0, lay.maxScroll);
+      ds.leftScrollY = state.leftScrollY;
+    }
+    return ds;
   }
 
   function refresh(renderNow = true, which = "both") {
@@ -161,6 +257,230 @@ export function createMultiplayerLobbyController({
     }
   }
 
+  function scrollLeftBy(deltaPx) {
+    if (scene.sceneState !== "open" || scene.currentSpread !== 1 || activeSpreadMode !== "multiplayer") return;
+    if (!window.BookTextures?.computeLobbyLeftLayout) return;
+    const ds = buildDrawState();
+    const lay = window.BookTextures.computeLobbyLeftLayout(ds);
+    const next = clamp(state.leftScrollY + deltaPx, 0, lay.maxScroll);
+    if (Math.abs(next - state.leftScrollY) < 0.5) return;
+    state.leftScrollY = next;
+    refresh(true, "left");
+    updateHotspots();
+  }
+
+  function handleLeftAction(actionId) {
+    if (!actionId) return;
+    if (scene.sceneState !== "open" || scene.currentSpread !== 1 || activeSpreadMode !== "multiplayer") return;
+
+    if (actionId === "toggle-book-picker") {
+      state.bookPickerOpen = !state.bookPickerOpen;
+      sound.playUiClick();
+      refresh(true, "left");
+      updateHotspots();
+      return;
+    }
+
+    if (actionId === "lobby-community-create") {
+      sound.playUiClick();
+      onOpenEditor?.();
+      return;
+    }
+
+    if (actionId.startsWith("pick-book:")) {
+      const nextBookId = actionId.slice("pick-book:".length);
+      if (!mp.isHost && !state.isHostPending) {
+        showToast("Сменить книгу может только хост комнаты", 2200);
+        return;
+      }
+      state.pendingBookId = nextBookId;
+      state.bookPickerOpen = false;
+      if (mp.roomData) mp.roomData.bookId = nextBookId;
+      sound.playUiClick();
+      fetchBookContent(nextBookId).catch(() => {});
+      if (mp.roomCode && mp.isHost) {
+        mp.updateRoomBook(nextBookId);
+      }
+      const meta = [...BOOK_LIST, ...communityBooks].find((b) => b.id === nextBookId);
+      showToast(`Выбрана книга: ${meta?.title || nextBookId}`, 2200);
+      refresh(true, "left");
+      updateHotspots();
+      return;
+    }
+
+    if (actionId === "toggle-round-chances") {
+      state.roundChancesExpanded = !state.roundChancesExpanded;
+      sound.playUiClick();
+      refresh(true, "left");
+      updateHotspots();
+      return;
+    }
+
+    if (actionId === "toggle-modifiers-list") {
+      state.modifiersExpanded = !state.modifiersExpanded;
+      sound.playUiClick();
+      refresh(true, "left");
+      updateHotspots();
+      return;
+    }
+
+    if (actionId === "rounds-dec") {
+      commitHostSettings((s) => {
+        s.totalRounds = clamp(s.totalRounds - 1, MIN_ROUNDS, MAX_ROUNDS);
+      });
+      return;
+    }
+    if (actionId === "rounds-inc") {
+      commitHostSettings((s) => {
+        s.totalRounds = clamp(s.totalRounds + 1, MIN_ROUNDS, MAX_ROUNDS);
+      });
+      return;
+    }
+
+    if (actionId.startsWith("round-chance-dec:")) {
+      const rIdx = Number(actionId.split(":")[1]);
+      commitHostSettings((s) => {
+        s.roundModifierChances[rIdx] = clamp((s.roundModifierChances[rIdx] ?? 100) - 10, 0, 100);
+      });
+      return;
+    }
+    if (actionId.startsWith("round-chance-inc:")) {
+      const rIdx = Number(actionId.split(":")[1]);
+      commitHostSettings((s) => {
+        s.roundModifierChances[rIdx] = clamp((s.roundModifierChances[rIdx] ?? 100) + 10, 0, 100);
+      });
+      return;
+    }
+
+    if (actionId === "mode-classic") {
+      commitHostSettings((s) => {
+        s.gameMode = "classic";
+      });
+      return;
+    }
+    if (actionId === "mode-redacted") {
+      commitHostSettings((s) => {
+        s.gameMode = "redacted";
+      });
+      return;
+    }
+
+    if (actionId === "toggle-double-read") {
+      commitHostSettings((s) => {
+        s.doubleReadingTime = !s.doubleReadingTime;
+      });
+      return;
+    }
+    if (actionId === "toggle-double-answer") {
+      commitHostSettings((s) => {
+        s.doubleAnswerTime = !s.doubleAnswerTime;
+      });
+      return;
+    }
+    if (actionId === "toggle-allow-cheat") {
+      commitHostSettings((s) => {
+        s.allowCheating = !s.allowCheating;
+      });
+      return;
+    }
+
+    if (actionId === "mods-all-on") {
+      commitHostSettings((s) => {
+        for (const m of MODIFIER_LIST) s.modifierEnabled[m.id] = true;
+      });
+      return;
+    }
+    if (actionId === "mods-all-off") {
+      commitHostSettings((s) => {
+        for (const m of MODIFIER_LIST) s.modifierEnabled[m.id] = false;
+      });
+      return;
+    }
+    if (actionId === "mods-reset") {
+      commitHostSettings((s) => {
+        for (const m of MODIFIER_LIST) {
+          s.modifierEnabled[m.id] = true;
+          s.modifierWeights[m.id] = 100;
+        }
+      });
+      return;
+    }
+
+    if (actionId.startsWith("mod-toggle:")) {
+      const mId = actionId.slice("mod-toggle:".length);
+      commitHostSettings((s) => {
+        s.modifierEnabled[mId] = !s.modifierEnabled[mId];
+      });
+      return;
+    }
+    if (actionId.startsWith("mod-weight-dec:")) {
+      const mId = actionId.slice("mod-weight-dec:".length);
+      commitHostSettings((s) => {
+        s.modifierWeights[mId] = clamp((s.modifierWeights[mId] ?? 100) - 25, 0, 200);
+      });
+      return;
+    }
+    if (actionId.startsWith("mod-weight-inc:")) {
+      const mId = actionId.slice("mod-weight-inc:".length);
+      commitHostSettings((s) => {
+        s.modifierWeights[mId] = clamp((s.modifierWeights[mId] ?? 100) + 25, 0, 200);
+      });
+    }
+  }
+
+  // Bind wheel + touch swipe + click + hover + RMB inspect for scrollable Left Page
+  const onLeftWheel = (e) => {
+    e.preventDefault();
+    const step = Math.sign(e.deltaY) * Math.min(180, Math.max(72, Math.abs(e.deltaY) * 1.15));
+    scrollLeftBy(step);
+  };
+  let leftTouchY = null;
+  const onLeftTouchStart = (e) => {
+    if (e.touches && e.touches.length === 1) leftTouchY = e.touches[0].clientY;
+  };
+  const onLeftTouchMove = (e) => {
+    if (leftTouchY === null || !e.touches || e.touches.length !== 1) return;
+    const ny = e.touches[0].clientY;
+    const dy = leftTouchY - ny;
+    if (Math.abs(dy) > 3) {
+      e.preventDefault();
+      leftTouchY = ny;
+      scrollLeftBy(dy * 2.2);
+    }
+  };
+  const onLeftTouchEnd = () => {
+    leftTouchY = null;
+  };
+
+  lobbyLeftScrollZone.addEventListener("wheel", onLeftWheel, { passive: false });
+  lobbyLeftScrollZone.addEventListener("touchstart", onLeftTouchStart, { passive: true });
+  lobbyLeftScrollZone.addEventListener("touchmove", onLeftTouchMove, { passive: false });
+  lobbyLeftScrollZone.addEventListener("touchend", onLeftTouchEnd, { passive: true });
+
+  for (const btn of leftPoolButtons) {
+    btn.addEventListener("wheel", onLeftWheel, { passive: false });
+    btn.addEventListener("touchstart", onLeftTouchStart, { passive: true });
+    btn.addEventListener("touchmove", onLeftTouchMove, { passive: false });
+    btn.addEventListener("touchend", onLeftTouchEnd, { passive: true });
+    btn.addEventListener("pointerenter", () => {
+      const id = btn.dataset.actionId;
+      if (id) setHover(id, "left");
+    });
+    btn.addEventListener("pointerleave", () => {
+      const id = btn.dataset.actionId;
+      if (id && state.hovered === id) setHover(null, "left");
+    });
+    btn.addEventListener("click", () => {
+      handleLeftAction(btn.dataset.actionId);
+    });
+    attachLongPressContextMenu(btn, () => {
+      const id = btn.dataset.actionId || "";
+      if (id.startsWith("pick-book:")) {
+        onInspectBook?.(id.slice("pick-book:".length));
+      }
+    });
+  }
+
   function updateHotspots() {
     const onMpLobby =
       scene.sceneState === "open" &&
@@ -168,8 +488,49 @@ export function createMultiplayerLobbyController({
       activeSpreadMode === "multiplayer";
 
     scene.placeHotspot(btnCopyCode, LOBBY_UV.copyCode, onMpLobby && Boolean(mp.roomCode));
+    scene.placeHotspot(lobbyLeftScrollZone, LOBBY_UV.leftScrollZone, onMpLobby);
     scene.placeHotspot(inputPlayerName, LOBBY_UV.playerName, onMpLobby);
     scene.placeHotspot(btnHanger, LOBBY_UV.hangerBtn, onMpLobby);
+
+    // Place pooled dynamic left-page buttons matching exact virtual layout & scroll offset
+    let poolIdx = 0;
+    if (onMpLobby && window.BookTextures?.computeLobbyLeftLayout) {
+      const ds = buildDrawState();
+      const lay = window.BookTextures.computeLobbyLeftLayout(ds);
+      const clip = window.BookTextures.LOBBY_LEFT_CLIP;
+      const scrollY = ds.leftScrollY || 0;
+
+      for (const item of lay.items) {
+        if (!item.interactive || poolIdx >= leftPoolButtons.length) continue;
+        const vy0 = item.y - scrollY;
+        const vy1 = vy0 + item.h;
+        const cy0 = Math.max(clip.y, vy0);
+        const cy1 = Math.min(clip.y + clip.h, vy1);
+        if (cy1 - cy0 < 14) continue;
+
+        const btn = leftPoolButtons[poolIdx++];
+        btn.dataset.actionId = item.id;
+        btn.setAttribute("aria-label", item.label || item.id);
+        scene.placeHotspot(
+          btn,
+          {
+            side: "left",
+            u0: item.x / 1024,
+            v0: cy0 / 1536,
+            u1: (item.x + item.w) / 1024,
+            v1: cy1 / 1536,
+            padX: 1,
+            padY: 1,
+          },
+          true,
+          Boolean(item.disabled)
+        );
+      }
+    }
+    for (let i = poolIdx; i < leftPoolButtons.length; i++) {
+      leftPoolButtons[i].dataset.actionId = "";
+      scene.placeHotspot(leftPoolButtons[i], LOBBY_UV.leftScrollZone, false);
+    }
 
     const players = onMpLobby && mp.roomData ? mp.playersList : [];
     const showList = onMpLobby && !state.skinPickerOpen;
@@ -378,9 +739,10 @@ export function createMultiplayerLobbyController({
       showToast("Только администратор может начать игру", 2400);
       return;
     }
-    // Хост генерирует синхронный план из 7 раундов (7 уникальных фактов + модификаторы)
-    const bookId = mp.roomData?.bookId || "chemistry";
-    const gameConfig = buildMatchSchedule(getCachedOrDefaultBook(bookId), TOTAL_ROUNDS);
+    const bookId = getActiveBookId();
+    const roomSettings = getActiveRoomSettings();
+    const gameConfig = buildMatchSchedule(getCachedOrDefaultBook(bookId), roomSettings);
+    gameConfig.gameMode = roomSettings.gameMode || "classic";
     onStartGame?.({ gameConfig });
     mp.startGame(gameConfig).catch((err) => console.error(err));
   });
@@ -443,12 +805,21 @@ export function createMultiplayerLobbyController({
   // События Firebase RTDB
   mp.listeners.onRoomUpdate = () => {
     if (activeSpreadMode !== "multiplayer") return;
+    if (mp.roomData?.settings) {
+      state.localSettings = normalizeRoomSettings(mp.roomData.settings);
+    }
+    if (mp.roomData?.bookId) {
+      state.pendingBookId = mp.roomData.bookId;
+    }
     if (mp.selfPlayer && !state.nameFocused) {
       state.localName = mp.selfPlayer.name || state.localName;
       state.nameDraft = state.localName;
       inputPlayerName.value = state.localName;
     }
     onPlayersChanged?.(mp.playersList, mp.playerId);
+    if (mp.roomData?.redacted) {
+      onRedactedUpdate?.(mp.roomData.redacted);
+    }
     refresh(true, "both");
     updateHotspots();
   };
@@ -468,11 +839,6 @@ export function createMultiplayerLobbyController({
     onForceReturnSpread0?.();
   };
 
-  /**
-   * Проверяет и входит в комнату ДО перелистывания страницы:
-   * если комната не найдена (или игрок кикнут / нет мест), возвращает { ok: false, error }
-   * и страница НЕ перелистывается.
-   */
   async function joinBeforeFlip({ joinCode }) {
     const seq = ++activeConnectSeq;
     const savedNick = (localStorage.getItem("oinakitap_nickname") || "").trim();
@@ -497,6 +863,12 @@ export function createMultiplayerLobbyController({
     activeSpreadMode = "multiplayer";
     state.copiedCode = false;
     state.scrollOffset = 0;
+    state.leftScrollY = 0;
+    state.bookPickerOpen = false;
+    state.roundChancesExpanded = false;
+    state.modifiersExpanded = false;
+    state.pendingBookId = mp.roomData?.bookId || "chemistry";
+    state.localSettings = normalizeRoomSettings(mp.roomData?.settings);
     state.skinPickerOpen = false;
     state.skinError = "";
     state.isHostPending = false;
@@ -510,10 +882,7 @@ export function createMultiplayerLobbyController({
     return { ok: true, code: res.code };
   }
 
-  /**
-   * Мгновенно подготавливает 2-й разворот и запускает создание комнаты в фоне.
-   */
-  function enterMode({ mode, mpAction, joinCode, bookId }) {
+  function enterMode({ mode, mpAction, joinCode, bookId, gameMode = "classic" }) {
     if (mode === "solo") {
       activeSpreadMode = "solo";
       refresh(false, "both");
@@ -523,10 +892,18 @@ export function createMultiplayerLobbyController({
     const seq = ++activeConnectSeq;
     const savedNick = (localStorage.getItem("oinakitap_nickname") || "").trim();
     const isCreate = mpAction === "create";
+    const initialMode = gameMode === "redacted" ? "redacted" : "classic";
 
     activeSpreadMode = "multiplayer";
     state.copiedCode = false;
     state.scrollOffset = 0;
+    state.leftScrollY = 0;
+    state.bookPickerOpen = false;
+    state.roundChancesExpanded = false;
+    state.modifiersExpanded = false;
+    state.pendingBookId = bookId || "chemistry";
+    state.localSettings = createDefaultRoomSettings();
+    state.localSettings.gameMode = initialMode;
     state.skinPickerOpen = false;
     state.skinError = "";
     state.isHostPending = isCreate;
@@ -556,6 +933,17 @@ export function createMultiplayerLobbyController({
           return;
         }
         state.pendingCode = res.code;
+        onRoomCodeReady?.(res.code);
+        if (isCreate && initialMode === "redacted") {
+          state.localSettings = normalizeRoomSettings({ ...(mp.roomData?.settings || state.localSettings), gameMode: "redacted" });
+          if (mp.roomData) mp.roomData.settings = state.localSettings;
+          mp.updateRoomSettings(state.localSettings);
+        } else if (mp.roomData?.settings) {
+          state.localSettings = normalizeRoomSettings(mp.roomData.settings);
+        }
+        if (mp.roomData?.bookId) {
+          state.pendingBookId = mp.roomData.bookId;
+        }
         if (mp.selfPlayer && !state.nameFocused) {
           state.localName = mp.selfPlayer.name || state.localName;
           state.nameDraft = state.localName;
@@ -579,15 +967,22 @@ export function createMultiplayerLobbyController({
       state.skinError = "";
       refresh(true, "right");
       updateHotspots();
-      return true; // consumed
+      return true;
+    }
+    if (state.bookPickerOpen) {
+      state.bookPickerOpen = false;
+      refresh(true, "left");
+      updateHotspots();
+      return true;
     }
     leaveAndReset();
-    return false; // let main flip back to Spread 0
+    return false;
   }
 
   function leaveAndReset() {
     activeConnectSeq++;
     state.skinPickerOpen = false;
+    state.bookPickerOpen = false;
     state.hovered = null;
     state.nameFocused = false;
     if (mp.roomCode) mp.leaveRoom();
@@ -599,12 +994,31 @@ export function createMultiplayerLobbyController({
     clearActiveMode: () => {
       activeSpreadMode = null;
     },
-    setCoverImage(img) {
-      bookCoverImage = img;
+    setCoverImage(bookIdOrImg, maybeImg) {
+      if (typeof bookIdOrImg === "string") {
+        bookCovers[bookIdOrImg] = maybeImg;
+        if (bookIdOrImg === "chemistry") bookCoverImage = maybeImg;
+      } else {
+        bookCoverImage = bookIdOrImg;
+        bookCovers.chemistry = bookIdOrImg;
+      }
       if (activeSpreadMode === "multiplayer") {
         refresh(scene.sceneState !== "menu" && scene.currentSpread === 1, "left");
       }
     },
+    setCommunityBooks(list, coversMap) {
+      communityBooks = Array.isArray(list) ? list : [];
+      if (coversMap instanceof Map) {
+        for (const [id, cov] of coversMap.entries()) {
+          bookCovers[id] = cov;
+        }
+      }
+      if (activeSpreadMode === "multiplayer") {
+        refresh(scene.sceneState !== "menu" && scene.currentSpread === 1, "left");
+        updateHotspots();
+      }
+    },
+    scrollLeftBy,
     enterMode,
     joinBeforeFlip,
     handleBackPress,
@@ -613,6 +1027,7 @@ export function createMultiplayerLobbyController({
     updateHotspots,
     resetInteractiveOverlays() {
       state.skinPickerOpen = false;
+      state.bookPickerOpen = false;
       state.hovered = null;
       state.nameFocused = false;
     },

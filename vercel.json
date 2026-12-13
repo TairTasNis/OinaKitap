@@ -1,0 +1,11 @@
+{
+  "cleanUrls": true,
+  "outputDirectory": "src",
+  "rewrites": [
+    { "source": "/room/:code", "destination": "/index.html" },
+    { "source": "/room/:code/(.*)", "destination": "/index.html" },
+    { "source": "/play", "destination": "/index.html" },
+    { "source": "/solo/:bookId", "destination": "/index.html" },
+    { "source": "/editor", "destination": "/index.html" }
+  ]
+}

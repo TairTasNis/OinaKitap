@@ -7,24 +7,31 @@ export const STREAK_BONUS_POINTS = 150;
 export const BAIT_REWARD_POINTS = 50;
 
 /**
- * Вычисляет очки за правильный ответ в зависимости от скорости:
- * минимум 50 очков, максимум 100 очков (линейно от оставшегося времени).
+ * Вычисляет очки за правильный ответ в зависимости от скорости и индивидуального веса вопроса:
+ * по умолчанию 50..100 очков, или 50%..100% от questionMaxPoints (если автор задал свои баллы).
  */
-export function computeQuizPoints(remainingSec, totalSec = QUIZ_QUESTION_SEC) {
+export function computeQuizPoints(remainingSec, totalSec = QUIZ_QUESTION_SEC, questionMaxPoints = QUIZ_MAX_POINTS) {
+  const maxPts = Math.max(10, Math.round(Number(questionMaxPoints) || QUIZ_MAX_POINTS));
+  const minPts = Math.max(5, Math.round(maxPts * 0.5));
   const ratio = Math.max(0, Math.min(1, remainingSec / (totalSec || QUIZ_QUESTION_SEC)));
-  return Math.max(
-    QUIZ_MIN_POINTS,
-    Math.min(QUIZ_MAX_POINTS, Math.round(QUIZ_MIN_POINTS + (QUIZ_MAX_POINTS - QUIZ_MIN_POINTS) * ratio))
-  );
+  return Math.max(minPts, Math.min(maxPts, Math.round(minPts + (maxPts - minPts) * ratio)));
 }
 
 /**
- * Определяет время на один вопрос с учётом модификатора раунда.
+ * Определяет время на один вопрос с учётом кастомного времени вопроса, модификатора раунда и ×2 времени на ответ.
  */
-export function getQuestionDurationForModifier(modifierId) {
-  if (modifierId === "no_look_fast") return 8;
-  if (modifierId === "fast_quiz") return Math.round(QUIZ_QUESTION_SEC / 2); // 10 сек
-  return QUIZ_QUESTION_SEC; // 20 сек
+export function getQuestionDurationForModifier(
+  modifierId,
+  { doubleAnswerTime = false, customTimeSec = null } = {}
+) {
+  const baseDefault =
+    typeof customTimeSec === "number" && Number.isFinite(customTimeSec) && customTimeSec >= 5
+      ? Math.round(customTimeSec)
+      : QUIZ_QUESTION_SEC;
+  let base = baseDefault;
+  if (modifierId === "no_look_fast") base = Math.max(5, Math.round(baseDefault * 0.4));
+  else if (modifierId === "fast_quiz") base = Math.max(5, Math.round(baseDefault * 0.5));
+  return doubleAnswerTime ? base * 2 : base;
 }
 
 /**
@@ -148,7 +155,13 @@ export function createQuizSession(questions = [], opts = {}) {
   const safeQuestions = Array.isArray(questions) ? questions.filter(Boolean) : [];
   const roundNumber = opts.roundNumber || 1;
   const modifierId = opts.modifierId || null;
-  const questionDurationSec = getQuestionDurationForModifier(modifierId);
+  const doubleAnswerTime = Boolean(opts.doubleAnswerTime);
+  const getDurationForQuestion = (q) =>
+    getQuestionDurationForModifier(modifierId, {
+      doubleAnswerTime,
+      customTimeSec: typeof q?.timeSec === "number" ? q.timeSec : null,
+    });
+  let questionDurationSec = getDurationForQuestion(safeQuestions[0]);
   const isMysteryBag = modifierId === "mystery_bag";
   const isDoublePoints = modifierId === "double_points";
   const isDoubleSnitch = modifierId === "double_snitch";
@@ -181,6 +194,7 @@ export function createQuizSession(questions = [], opts = {}) {
     snitchMultiplier = 1;
     revealAnswer = false;
     lastEarnedPoints = 0;
+    questionDurationSec = getDurationForQuestion(safeQuestions[idx]);
     questionEndsAtMs = nowMs + questionDurationSec * 1000;
     finished = idx >= safeQuestions.length;
   }
@@ -259,7 +273,7 @@ export function createQuizSession(questions = [], opts = {}) {
       pendingCorrect = optIdx === q.correctIndex;
 
       if (pendingCorrect) {
-        let pts = computeQuizPoints(remSec, questionDurationSec);
+        let pts = computeQuizPoints(remSec, questionDurationSec, q.points);
         if (isDoublePoints) pts *= 2;
         if (isUnderdogHelp) {
           pts = Math.round(pts * computeUnderdogMultiplier(playersList, selfId, visibleScore));

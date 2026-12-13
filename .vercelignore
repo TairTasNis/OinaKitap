@@ -1,0 +1,6 @@
+node_modules
+src-tauri
+Assets
+.git
+serve-web.mjs
+package-lock.json

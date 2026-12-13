@@ -1,0 +1,6 @@
+/* 3D-projected external link hotspots drawn on the Help Book pages */
+.help-hotspot-link {
+  display: block;
+  text-decoration: none;
+  color: transparent;
+}

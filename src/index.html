@@ -2,12 +2,24 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#1c3127" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>OinaKitap</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Neucha&family=Caveat:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="./shared/base.css" />
     <link rel="stylesheet" href="./book/book.css" />
     <link rel="stylesheet" href="./menu/menu.css" />
     <link rel="stylesheet" href="./gameplay/gameplay.css" />
+    <link rel="stylesheet" href="./editor/editor.css" />
+    <link rel="stylesheet" href="./redacted/redacted.css" />
+    <link rel="stylesheet" href="./help/help-book.css" />
     <script src="./book/book-textures.js" defer></script>
     <script src="./book/book-engine.js" defer></script>
     <script type="module" src="./main.js" defer></script>
@@ -27,13 +39,16 @@
 
       <!-- Главное меню (плавно исчезает по opacity при нажатии «Играть») -->
       <nav id="menu-buttons" class="menu-buttons" aria-label="Навигация меню">
-        <button id="btn-play" class="menu-btn menu-btn--primary" type="button">
+        <button id="btn-play" class="menu-btn menu-btn--primary" type="button" data-i18n="menu.play">
           Играть
         </button>
-        <button id="btn-settings" class="menu-btn" type="button">
+        <button id="btn-settings" class="menu-btn" type="button" data-i18n="menu.settings">
           Настройки
         </button>
-        <button id="btn-exit" class="menu-btn menu-btn--exit" type="button">
+        <button id="btn-help" class="menu-btn menu-btn--help" type="button" data-i18n="menu.help">
+          Помощь
+        </button>
+        <button id="btn-exit" class="menu-btn menu-btn--exit" type="button" data-i18n="menu.exit">
           Выход
         </button>
       </nav>
@@ -44,12 +59,15 @@
         <button id="btn-book-back" class="book-hotspot book-hotspot--round" type="button" aria-label="Назад" title="Назад" tabindex="-1"></button>
 
         <!-- 1-й разворот: выбор режима и книги -->
-        <button id="btn-mode-solo" class="book-hotspot" type="button" aria-label="Одиночный" tabindex="-1"></button>
+        <button id="btn-mode-solo" class="book-hotspot" type="button" aria-label="Игра с ботами" tabindex="-1"></button>
         <button id="btn-mode-multiplayer" class="book-hotspot" type="button" aria-label="Мультиплеер" tabindex="-1"></button>
         <button id="btn-mp-create" class="book-hotspot" type="button" aria-label="Создать комнату" tabindex="-1"></button>
         <button id="btn-mp-join" class="book-hotspot" type="button" aria-label="Зайти в комнату" tabindex="-1"></button>
         <input id="input-join-code" class="book-hotspot book-hidden-input" type="text" maxlength="4" autocomplete="off" spellcheck="false" aria-label="Код комнаты" tabindex="-1" />
         <button id="btn-book-chemistry" class="book-hotspot" type="button" aria-label="Выбрать книгу: Химия" tabindex="-1"></button>
+        <button id="btn-book-physics" class="book-hotspot" type="button" aria-label="Выбрать книгу: Физика и Космос" tabindex="-1"></button>
+        <button id="btn-community-toggle" class="book-hotspot" type="button" aria-label="Учебники сообщества" tabindex="-1"></button>
+        <button id="btn-community-create" class="book-hotspot" type="button" aria-label="Создать учебник сообщества" tabindex="-1"></button>
         <button id="btn-book-continue" class="book-hotspot" type="button" aria-label="Продолжить" tabindex="-1"></button>
 
         <!-- 2-й разворот: нарисованное на бумаге лобби мультиплеера -->
@@ -67,6 +85,13 @@
         <div id="dynamic-lobby-hotspots"></div>
       </div>
 
+      <!-- Совет при заходе на сайт прочитать вкладку «Помощь» -->
+      <div id="welcome-help-tip" class="welcome-help-tip hidden" role="status" aria-live="polite">
+        <span class="welcome-help-tip-text" data-i18n="menu.helpTipText">💡 Совет: откройте вкладку «Помощь» — там о проекте, обучение режимам и ссылки!</span>
+        <button id="btn-welcome-open-help" class="welcome-help-tip-btn" type="button" data-i18n="menu.helpTipBtn">📖 Открыть</button>
+        <button id="btn-welcome-close-tip" class="welcome-help-tip-close" type="button" aria-label="Закрыть">✕</button>
+      </div>
+
       <!-- Уведомление -->
       <div id="book-toast" class="book-toast" role="status" aria-live="polite"></div>
     </main>
@@ -75,6 +100,7 @@
     <section id="gameplay-screen" class="gameplay-screen hidden" aria-label="3D класс OinaKitap">
       <canvas id="gameplay-canvas" class="gameplay-canvas" aria-label="3D сцена класса"></canvas>
       <div id="gameplay-name-tags" class="gameplay-name-tags" aria-hidden="true"></div>
+      <div id="chalk-head-tooltip" class="chalk-head-tooltip hidden" aria-hidden="true"></div>
 
       <!-- Прозрачные 3D-спроецированные хитбоксы вариантов ответа A/B/C/D на левой странице тетради -->
       <div id="gameplay-quiz-hotspots" class="gameplay-quiz-hotspots" aria-label="Варианты ответа на вопрос">
@@ -118,21 +144,65 @@
           </button>
         </div>
 
-        <!-- Нижняя панель после всех 7 раундов: итоги раундов + вся книга + выход -->
+        <!-- Нижняя панель после всех раундов: доска/тетрадь + итоги раундов + вся книга + выход -->
         <div id="gameplay-end-actions" class="gameplay-end-actions hidden">
+          <button id="btn-toggle-end-camera" class="gameplay-btn gameplay-btn--end" type="button">
+            📖 К тетради
+          </button>
           <button id="btn-open-match-review" class="gameplay-btn gameplay-btn--end" type="button">
             📚 Факты этой игры (7)
           </button>
           <button id="btn-open-full-book" class="gameplay-btn gameplay-btn--end gameplay-btn--end-primary" type="button">
             📖 Открыть всю книгу (25)
           </button>
-          <button id="btn-end-exit" class="gameplay-btn gameplay-btn--end" type="button">
+          <button id="btn-end-exit" class="gameplay-btn gameplay-btn--end" type="button" data-i18n="hud.exitMenu">
             Выйти в меню
           </button>
         </div>
 
+        <!-- Кнопка переключения страниц 1 / 2 на узких экранах телефонов -->
+        <button id="btn-mobile-page" class="gameplay-btn gameplay-btn--page hidden" type="button">
+          Стр. 1 ⇄ 2
+        </button>
+
+        <!-- Подсказка нажатия на факт для приближения на стадии чтения -->
+        <div id="gameplay-fact-tap-hint" class="gameplay-fact-tap-hint hidden" aria-hidden="true">
+          🔍 Нажмите на факт, чтобы приблизить
+        </div>
+
         <div id="gameplay-look-hint" class="gameplay-look-hint" aria-hidden="true">
           Зажмите мышь или клавиши A/D, чтобы осмотреть класс
+        </div>
+      </div>
+
+      <!-- Приближённый просмотр факта на стадии чтения (только факт + оставшийся таймер!) -->
+      <div id="gameplay-fact-zoom" class="fact-zoom-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="fact-zoom-title">
+        <div id="fact-zoom-backdrop" class="fact-zoom-backdrop"></div>
+        <div class="fact-zoom-card">
+          <div class="fact-zoom-header">
+            <div class="fact-zoom-meta">
+              <span id="fact-zoom-book" class="fact-zoom-book"></span>
+              <h2 id="fact-zoom-title" class="fact-zoom-title">Факт №1</h2>
+            </div>
+            <div class="fact-zoom-right">
+              <div id="fact-zoom-timer" class="fact-zoom-timer">
+                <div class="fact-zoom-timer-top">
+                  <span class="fact-zoom-timer-label">Чтение</span>
+                  <span id="fact-zoom-timer-val" class="fact-zoom-timer-val">0:20</span>
+                </div>
+                <div class="fact-zoom-timer-track">
+                  <div id="fact-zoom-timer-bar" class="fact-zoom-timer-bar"></div>
+                </div>
+              </div>
+              <button id="btn-fact-zoom-close" class="fact-zoom-close" type="button" aria-label="Свернуть">✕</button>
+            </div>
+          </div>
+          <div id="fact-zoom-subtitle" class="fact-zoom-subtitle"></div>
+          <div class="fact-zoom-body">
+            <p id="fact-zoom-text" class="fact-zoom-text"></p>
+            <div id="fact-zoom-coffee" class="fact-zoom-coffee hidden" aria-hidden="true"></div>
+          </div>
+          <div class="fact-zoom-footer">Нажмите снаружи или ✕, чтобы вернуться к парте</div>
         </div>
       </div>
 
@@ -143,16 +213,16 @@
       <div id="gameplay-pause-modal" class="gameplay-pause hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
         <div id="gameplay-pause-backdrop" class="gameplay-pause-backdrop"></div>
         <div class="gameplay-pause-card">
-          <h2 id="pause-title" class="gameplay-pause-title">Пауза</h2>
-          <p class="gameplay-pause-sub">Игра продолжается в реальном времени</p>
+          <h2 id="pause-title" class="gameplay-pause-title" data-i18n="pause.title">Пауза</h2>
+          <p class="gameplay-pause-sub" data-i18n="pause.sub">Игра продолжается в реальном времени</p>
           <div class="gameplay-pause-actions">
-            <button id="btn-pause-resume" class="gameplay-pause-btn gameplay-pause-btn--primary" type="button">
+            <button id="btn-pause-resume" class="gameplay-pause-btn gameplay-pause-btn--primary" type="button" data-i18n="pause.resume">
               Продолжить
             </button>
-            <button id="btn-pause-settings" class="gameplay-pause-btn" type="button">
+            <button id="btn-pause-settings" class="gameplay-pause-btn" type="button" data-i18n="pause.settings">
               Настройки
             </button>
-            <button id="btn-pause-exit" class="gameplay-pause-btn gameplay-pause-btn--danger" type="button">
+            <button id="btn-pause-exit" class="gameplay-pause-btn gameplay-pause-btn--danger" type="button" data-i18n="pause.exit">
               Выйти из игры
             </button>
           </div>
@@ -219,28 +289,54 @@
       </div>
     </section>
 
+    <!-- Режим «Замазано» (Jackbox Party-стиль на школьной меловой доске) -->
+    <section id="redacted-screen" class="redacted-screen hidden" aria-label="Режим Замазано"></section>
+
     <!-- Модальное окно настроек -->
     <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="modal-backdrop" id="settings-backdrop"></div>
       <div class="modal-card">
-        <h2 id="settings-title" class="modal-title">Настройки</h2>
+        <h2 id="settings-title" class="modal-title" data-i18n="settings.title">Настройки</h2>
 
         <div class="setting-row">
           <label for="volume-range" class="setting-label">
-            Громкость: <span id="volume-value">80</span>%
+            <span data-i18n="settings.volume">Громкость</span>: <span id="volume-value">80</span>%
           </label>
           <input id="volume-range" class="setting-slider" type="range" min="0" max="100" value="80" />
         </div>
 
+        <div class="setting-row">
+          <label for="music-volume-range" class="setting-label">
+            <span data-i18n="settings.music">Музыка</span>: <span id="music-volume-value">55</span>%
+          </label>
+          <input id="music-volume-range" class="setting-slider" type="range" min="0" max="100" value="55" />
+        </div>
+
         <div class="setting-row setting-row--inline">
-          <label for="fullscreen-toggle" class="setting-label">
+          <span class="setting-label" data-i18n="settings.uiLang">Язык интерфейса</span>
+          <div class="setting-lang-pills" role="group" aria-label="Язык интерфейса">
+            <button id="btn-lang-ru" class="setting-lang-pill setting-lang-pill--active" type="button" data-lang="ru">Русский</button>
+            <button id="btn-lang-en" class="setting-lang-pill" type="button" data-lang="en">English</button>
+          </div>
+        </div>
+
+        <div class="setting-row setting-row--inline">
+          <span class="setting-label" data-i18n="settings.voiceLang">Язык озвучки</span>
+          <div class="setting-lang-pills" role="group" aria-label="Язык озвучки">
+            <button id="btn-voice-ru" class="setting-lang-pill setting-lang-pill--active" type="button" data-voice="ru">Русский</button>
+            <button id="btn-voice-en" class="setting-lang-pill" type="button" data-voice="en">English</button>
+          </div>
+        </div>
+
+        <div class="setting-row setting-row--inline">
+          <label for="fullscreen-toggle" class="setting-label" data-i18n="settings.fullscreen">
             Полный экран
           </label>
           <input id="fullscreen-toggle" class="setting-checkbox" type="checkbox" />
         </div>
 
         <div class="modal-actions">
-          <button id="btn-close-settings" class="menu-btn menu-btn--small" type="button">
+          <button id="btn-close-settings" class="menu-btn menu-btn--small" type="button" data-i18n="settings.done">
             Готово
           </button>
         </div>
