@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Обычная книга — 3D WebGL (Assets)</title>
+    <link rel="stylesheet" href="book.css" />
+  </head>
+  <body>
+    <canvas id="book-canvas"></canvas>
+
+    <div class="controls" id="controls">
+      <button class="ctrl-btn" id="btn-toggle" type="button">Открыть книгу</button>
+      <button class="ctrl-btn" id="btn-replay" type="button">Сначала</button>
+      <div class="ctrl-slider-wrap">
+        <input
+          id="slider-progress"
+          class="ctrl-slider"
+          type="range"
+          min="0"
+          max="1000"
+          value="0"
+          aria-label="Прогресс открытия книги"
+        />
+        <span id="lbl-progress" class="ctrl-label">Закрыта (0%)</span>
+      </div>
+    </div>
+
+    <script src="book-textures.js"></script>
+    <script src="book-engine.js"></script>
+    <script>
+      (function () {
+        "use strict";
+
+        const params = new URLSearchParams(window.location.search);
+        const renderMode = params.get("render") === "1";
+        if (renderMode) {
+          document.body.classList.add("render-mode");
+        }
+
+        const canvas = document.getElementById("book-canvas");
+        const btnToggle = document.getElementById("btn-toggle");
+        const btnReplay = document.getElementById("btn-replay");
+        const slider = document.getElementById("slider-progress");
+        const lbl = document.getElementById("lbl-progress");
+
+        function resize(fixedW, fixedH) {
+          const dpr = renderMode ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+          const w = fixedW || Math.floor(window.innerWidth * dpr);
+          const h = fixedH || Math.floor(window.innerHeight * dpr);
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
+        }
+
+        resize();
+        const engine = new window.BookEngine(canvas);
+
+        let playing = false;
+        let direction = 1;
+        let progress = 0;
+        let lastTs = 0;
+        const DURATION_SEC = 4.6;
+
+        function updateLabel() {
+          const pct = Math.round(progress * 100);
+          if (pct <= 5) lbl.textContent = "Закрыта (0%)";
+          else if (pct >= 92) lbl.textContent = "Стр. 124–125";
+          else lbl.textContent = `Открытие (${pct}%)`;
+          slider.value = String(Math.round(progress * 1000));
+          btnToggle.textContent =
+            playing
+              ? "Пауза"
+              : progress > 0.5
+              ? "Закрыть книгу"
+              : "Открыть книгу";
+        }
+
+        function drawFrame() {
+          engine.setProgress(progress);
+          engine.render();
+          if (!renderMode) updateLabel();
+        }
+
+        // Public deterministic API for PNG & MP4 rendering
+        window.BookApp = {
+          ready: true,
+          resize(w, h) {
+            resize(w, h);
+            engine.render();
+          },
+          setState(t, opts = {}) {
+            progress = Math.max(0, Math.min(1, t));
+            if (opts.cameraPreset) engine.setCameraPreset(opts.cameraPreset);
+            else engine.setCameraPreset("auto");
+            if (typeof opts.orbitYaw === "number") engine.orbitYaw = opts.orbitYaw;
+            if (typeof opts.orbitPitch === "number") engine.orbitPitch = opts.orbitPitch;
+            engine.setProgress(progress);
+            engine.render();
+          },
+        };
+
+        if (!renderMode) {
+          btnToggle.addEventListener("click", () => {
+            if (playing) {
+              playing = false;
+              updateLabel();
+              return;
+            }
+            direction = progress > 0.5 ? -1 : 1;
+            playing = true;
+            lastTs = performance.now();
+            updateLabel();
+          });
+
+          btnReplay.addEventListener("click", () => {
+            progress = 0;
+            direction = 1;
+            playing = true;
+            lastTs = performance.now();
+            drawFrame();
+          });
+
+          slider.addEventListener("input", () => {
+            playing = false;
+            progress = Number(slider.value) / 1000;
+            drawFrame();
+          });
+
+          // Mouse drag to orbit camera interactively
+          let dragging = false;
+          let prevX = 0;
+          let prevY = 0;
+          canvas.addEventListener("pointerdown", (e) => {
+            dragging = true;
+            prevX = e.clientX;
+            prevY = e.clientY;
+            canvas.setPointerCapture(e.pointerId);
+          });
+          canvas.addEventListener("pointermove", (e) => {
+            if (!dragging) return;
+            engine.orbitYaw -= (e.clientX - prevX) * 0.006;
+            engine.orbitPitch += (e.clientY - prevY) * 0.005;
+            prevX = e.clientX;
+            prevY = e.clientY;
+            engine.render();
+          });
+          canvas.addEventListener("pointerup", () => {
+            dragging = false;
+          });
+
+          window.addEventListener("resize", () => {
+            resize();
+            engine.render();
+          });
+
+          function tick(ts) {
+            if (playing) {
+              const dt = Math.min(0.05, (ts - lastTs) / 1000);
+              lastTs = ts;
+              progress += (direction * dt) / DURATION_SEC;
+              if (progress >= 1) {
+                progress = 1;
+                playing = false;
+              } else if (progress <= 0) {
+                progress = 0;
+                playing = false;
+              }
+              drawFrame();
+            }
+            requestAnimationFrame(tick);
+          }
+
+          drawFrame();
+          requestAnimationFrame(tick);
+        } else {
+          drawFrame();
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OinaKitap</title>
+    <link rel="stylesheet" href="./shared/base.css" />
+    <link rel="stylesheet" href="./book/book.css" />
+    <link rel="stylesheet" href="./menu/menu.css" />
+    <link rel="stylesheet" href="./gameplay/gameplay.css" />
+    <script src="./book/book-textures.js" defer></script>
+    <script src="./book/book-engine.js" defer></script>
+    <script type="module" src="./main.js" defer></script>
+  </head>
+  <body>
+    <!-- Единая сцена парты: главное меню + выезд и раскрытие 3D-книги -->
+    <main id="desk-stage" class="screen desk-stage" aria-label="Сцена парты OinaKitap">
+      <div id="desk-bg" class="desk-bg" aria-hidden="true"></div>
+      <div id="menu-overlay" class="menu-overlay" aria-hidden="true"></div>
+
+      <!-- Прозрачный WebGL2-слой 3D-книги с реальными тенями на парте -->
+      <canvas
+        id="book-stage-canvas"
+        class="book-stage-canvas"
+        aria-label="Книга на парте"
+      ></canvas>
+
+      <!-- Главное меню (плавно исчезает по opacity при нажатии «Играть») -->
+      <nav id="menu-buttons" class="menu-buttons" aria-label="Навигация меню">
+        <button id="btn-play" class="menu-btn menu-btn--primary" type="button">
+          Играть
+        </button>
+        <button id="btn-settings" class="menu-btn" type="button">
+          Настройки
+        </button>
+        <button id="btn-exit" class="menu-btn menu-btn--exit" type="button">
+          Выход
+        </button>
+      </nav>
+
+      <!-- Невидимые 3D-спроецированные интерактивные области поверх всех нарисованных элементов книги -->
+      <div id="book-hotspots" class="book-hotspots" aria-label="Элементы управления на страницах книги">
+        <!-- Общая стрелка назад (1-й и 2-й разворот) -->
+        <button id="btn-book-back" class="book-hotspot book-hotspot--round" type="button" aria-label="Назад" title="Назад" tabindex="-1"></button>
+
+        <!-- 1-й разворот: выбор режима и книги -->
+        <button id="btn-mode-solo" class="book-hotspot" type="button" aria-label="Одиночный" tabindex="-1"></button>
+        <button id="btn-mode-multiplayer" class="book-hotspot" type="button" aria-label="Мультиплеер" tabindex="-1"></button>
+        <button id="btn-mp-create" class="book-hotspot" type="button" aria-label="Создать комнату" tabindex="-1"></button>
+        <button id="btn-mp-join" class="book-hotspot" type="button" aria-label="Зайти в комнату" tabindex="-1"></button>
+        <input id="input-join-code" class="book-hotspot book-hidden-input" type="text" maxlength="4" autocomplete="off" spellcheck="false" aria-label="Код комнаты" tabindex="-1" />
+        <button id="btn-book-chemistry" class="book-hotspot" type="button" aria-label="Выбрать книгу: Химия" tabindex="-1"></button>
+        <button id="btn-book-continue" class="book-hotspot" type="button" aria-label="Продолжить" tabindex="-1"></button>
+
+        <!-- 2-й разворот: нарисованное на бумаге лобби мультиплеера -->
+        <button id="btn-copy-code" class="book-hotspot" type="button" aria-label="Скопировать код комнаты" tabindex="-1"></button>
+        <input id="input-player-name" class="book-hotspot book-hidden-input" type="text" maxlength="20" autocomplete="off" spellcheck="false" aria-label="Ваше имя" tabindex="-1" />
+        <button id="btn-hanger" class="book-hotspot book-hotspot--round" type="button" aria-label="Выбрать скин и форму фигуры" title="Скин персонажа" tabindex="-1"></button>
+
+        <!-- Зона скролла списка участников + стрелки прокрутки + «Начать игру» -->
+        <div id="lobby-scroll-zone" class="book-hotspot book-scroll-zone" aria-hidden="true"></div>
+        <button id="btn-scroll-up" class="book-hotspot" type="button" aria-label="Прокрутить вверх" tabindex="-1"></button>
+        <button id="btn-scroll-down" class="book-hotspot" type="button" aria-label="Прокрутить вниз" tabindex="-1"></button>
+        <button id="btn-start-game" class="book-hotspot" type="button" aria-label="Начать игру" tabindex="-1"></button>
+
+        <!-- Динамические хитбоксы для кнопок Кик (до 8 видимых строк) и палитры скинов (8 цветов + 6 фигур + закрыть) -->
+        <div id="dynamic-lobby-hotspots"></div>
+      </div>
+
+      <!-- Уведомление -->
+      <div id="book-toast" class="book-toast" role="status" aria-live="polite"></div>
+    </main>
+
+    <!-- 3D-геймплей: парта с книгой и 3D-класс с доской и одноклассниками -->
+    <section id="gameplay-screen" class="gameplay-screen hidden" aria-label="3D класс OinaKitap">
+      <canvas id="gameplay-canvas" class="gameplay-canvas" aria-label="3D сцена класса"></canvas>
+      <div id="gameplay-name-tags" class="gameplay-name-tags" aria-hidden="true"></div>
+
+      <!-- Прозрачные 3D-спроецированные хитбоксы вариантов ответа A/B/C/D на левой странице тетради -->
+      <div id="gameplay-quiz-hotspots" class="gameplay-quiz-hotspots" aria-label="Варианты ответа на вопрос">
+        <button id="btn-quiz-opt-0" class="quiz-hotspot" data-opt="0" type="button" aria-label="Вариант A" tabindex="-1"></button>
+        <button id="btn-quiz-opt-1" class="quiz-hotspot" data-opt="1" type="button" aria-label="Вариант B" tabindex="-1"></button>
+        <button id="btn-quiz-opt-2" class="quiz-hotspot" data-opt="2" type="button" aria-label="Вариант C" tabindex="-1"></button>
+        <button id="btn-quiz-opt-3" class="quiz-hotspot" data-opt="3" type="button" aria-label="Вариант D" tabindex="-1"></button>
+      </div>
+
+      <div class="gameplay-hud">
+        <div id="gameplay-round-pill" class="gameplay-round-pill hidden" aria-live="polite">
+          Раунд 1 / 7
+        </div>
+        <div id="gameplay-modifier-pill" class="gameplay-modifier-pill hidden" aria-live="polite"></div>
+
+        <button id="btn-look-around" class="gameplay-btn gameplay-btn--look" type="button" aria-pressed="false" title="Зажмите кнопку или Пробел на 0.5 секунды, чтобы осмотреться">
+          <span id="btn-look-fill" class="gameplay-btn-fill" aria-hidden="true"></span>
+          <span id="btn-look-label" class="gameplay-btn-label">👁 Осмотреться (зажмите / Пробел)</span>
+        </button>
+        <div id="gameplay-timer" class="gameplay-timer hidden" role="timer" aria-live="off">
+          <div class="gameplay-timer-top">
+            <span id="gameplay-timer-label" class="gameplay-timer-label">Чтение</span>
+            <span id="gameplay-timer-value" class="gameplay-timer-value">0:20</span>
+          </div>
+          <div class="gameplay-timer-track">
+            <div id="gameplay-timer-bar" class="gameplay-timer-bar"></div>
+          </div>
+        </div>
+        <div id="gameplay-bonus-badge" class="gameplay-bonus-badge hidden" aria-live="polite">
+          ⚡ ×2 очки за ответ
+        </div>
+
+        <!-- Нижняя панель теста: «Списать» (удержание 0.5с) + «Байт» (фейковое списывание) -->
+        <div id="gameplay-bottom-actions" class="gameplay-bottom-actions hidden">
+          <button id="btn-cheat" class="gameplay-btn gameplay-btn--cheat" type="button" aria-pressed="false" title="Зажмите на 0.5 секунды, чтобы достать шпаргалку">
+            <span id="btn-cheat-fill" class="gameplay-btn-fill gameplay-btn-fill--cheat" aria-hidden="true"></span>
+            <span id="btn-cheat-label" class="gameplay-btn-label">📝 Списать (зажмите)</span>
+          </button>
+          <button id="btn-bait" class="gameplay-btn gameplay-btn--bait" type="button" aria-pressed="false" title="Притвориться, что лезете под парту: соперник получит штраф, а вы +50 очков!">
+            🎭 Байт
+          </button>
+        </div>
+
+        <!-- Нижняя панель после всех 7 раундов: итоги раундов + вся книга + выход -->
+        <div id="gameplay-end-actions" class="gameplay-end-actions hidden">
+          <button id="btn-open-match-review" class="gameplay-btn gameplay-btn--end" type="button">
+            📚 Факты этой игры (7)
+          </button>
+          <button id="btn-open-full-book" class="gameplay-btn gameplay-btn--end gameplay-btn--end-primary" type="button">
+            📖 Открыть всю книгу (25)
+          </button>
+          <button id="btn-end-exit" class="gameplay-btn gameplay-btn--end" type="button">
+            Выйти в меню
+          </button>
+        </div>
+
+        <div id="gameplay-look-hint" class="gameplay-look-hint" aria-hidden="true">
+          Зажмите мышь или клавиши A/D, чтобы осмотреть класс
+        </div>
+      </div>
+
+      <!-- Слой модификатора «Выключили свет» (фонарик вокруг курсора / пальца) -->
+      <div id="gameplay-flashlight" class="gameplay-flashlight hidden" aria-hidden="true"></div>
+
+      <!-- Меню паузы по Esc (игра продолжает идти в реальном времени) -->
+      <div id="gameplay-pause-modal" class="gameplay-pause hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <div id="gameplay-pause-backdrop" class="gameplay-pause-backdrop"></div>
+        <div class="gameplay-pause-card">
+          <h2 id="pause-title" class="gameplay-pause-title">Пауза</h2>
+          <p class="gameplay-pause-sub">Игра продолжается в реальном времени</p>
+          <div class="gameplay-pause-actions">
+            <button id="btn-pause-resume" class="gameplay-pause-btn gameplay-pause-btn--primary" type="button">
+              Продолжить
+            </button>
+            <button id="btn-pause-settings" class="gameplay-pause-btn" type="button">
+              Настройки
+            </button>
+            <button id="btn-pause-exit" class="gameplay-pause-btn gameplay-pause-btn--danger" type="button">
+              Выйти из игры
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Крупный отсчёт 3, 2, 1 перед появлением факта -->
+      <div id="gameplay-countdown" class="gameplay-countdown hidden" aria-live="assertive">
+        <div id="gameplay-countdown-num" class="gameplay-countdown-num">3</div>
+        <div id="gameplay-countdown-sub" class="gameplay-countdown-sub">Приготовьтесь читать…</div>
+      </div>
+
+      <!-- Баннер окончания чтения (переход к тестовым вопросам) -->
+      <div id="gameplay-phase-banner" class="gameplay-phase-banner hidden" role="status" aria-live="polite">
+        <div class="gameplay-phase-card">
+          <h2 class="gameplay-phase-title">Время вышло!</h2>
+          <p id="gameplay-phase-desc" class="gameplay-phase-desc">
+            Начинаются тестовые вопросы по Факту №1
+          </p>
+          <p class="gameplay-phase-note">
+            Экран тестовых вопросов будет добавлен на следующем этапе
+          </p>
+        </div>
+      </div>
+
+      <!-- Меловой график результатов вопроса (ось X/Y, A B C D, головы на линиях) -->
+      <div id="gameplay-answers-reveal" class="gameplay-reveal hidden" role="status" aria-live="polite">
+        <div class="gameplay-chalk-board">
+          <canvas id="reveal-chart-canvas" class="gameplay-chalk-canvas" width="780" height="470"></canvas>
+        </div>
+      </div>
+
+      <!-- Читалка книги (итоги 7 раундов / полная книга из 25 фактов с ответами) -->
+      <div id="book-reader-modal" class="reader-modal hidden" role="dialog" aria-modal="true" aria-labelledby="reader-book-title">
+        <div id="book-reader-backdrop" class="reader-backdrop"></div>
+        <div class="reader-book-shell">
+          <div class="reader-top-bar">
+            <h2 id="reader-book-title" class="reader-title">Интересные факты: Химия</h2>
+            <div class="reader-tabs">
+              <button id="btn-reader-tab-match" class="reader-tab reader-tab--active" type="button">Факты этой игры (7)</button>
+              <button id="btn-reader-tab-full" class="reader-tab" type="button">Вся книга (25)</button>
+            </div>
+            <button id="btn-reader-close" class="reader-close-btn" type="button" aria-label="Закрыть книгу">✕</button>
+          </div>
+          <div class="reader-spread">
+            <div class="reader-page reader-page--left">
+              <div id="reader-fact-meta" class="reader-fact-meta">Раунд 1 · Факт №1</div>
+              <h3 id="reader-fact-title" class="reader-fact-title">Открытие фосфора</h3>
+              <p id="reader-fact-text" class="reader-fact-text"></p>
+            </div>
+            <div class="reader-spine" aria-hidden="true"></div>
+            <div class="reader-page reader-page--right">
+              <div class="reader-section-label">Тестовые вопросы и правильные ответы</div>
+              <div id="reader-questions-list" class="reader-questions-list"></div>
+            </div>
+          </div>
+          <div class="reader-bottom-bar">
+            <button id="btn-reader-prev" class="reader-nav-btn" type="button">← Назад</button>
+            <div id="reader-fact-pills" class="reader-fact-pills"></div>
+            <span id="reader-page-counter" class="reader-page-counter">1 / 7</span>
+            <button id="btn-reader-next" class="reader-nav-btn" type="button">Вперёд →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Модальное окно настроек -->
+    <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-backdrop" id="settings-backdrop"></div>
+      <div class="modal-card">
+        <h2 id="settings-title" class="modal-title">Настройки</h2>
+
+        <div class="setting-row">
+          <label for="volume-range" class="setting-label">
+            Громкость: <span id="volume-value">80</span>%
+          </label>
+          <input id="volume-range" class="setting-slider" type="range" min="0" max="100" value="80" />
+        </div>
+
+        <div class="setting-row setting-row--inline">
+          <label for="fullscreen-toggle" class="setting-label">
+            Полный экран
+          </label>
+          <input id="fullscreen-toggle" class="setting-checkbox" type="checkbox" />
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-close-settings" class="menu-btn menu-btn--small" type="button">
+            Готово
+          </button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

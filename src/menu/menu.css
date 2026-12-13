@@ -1,0 +1,163 @@
+/* Кнопки главного меню */
+.menu-buttons {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(14px, 1.6vw, 36px);
+  margin-top: 15vh;
+  transform: perspective(900px) rotateX(12deg);
+  transform-origin: center center;
+  transform-style: preserve-3d;
+  opacity: 1;
+  transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+
+.menu-buttons.is-fading-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.menu-btn {
+  width: clamp(240px, 24vw, 560px);
+  height: clamp(54px, 5.2vw, 120px);
+  border-radius: clamp(14px, 1.4vw, 30px);
+  border: clamp(2px, 0.22vw, 4px) solid rgba(255, 255, 255, 0.9);
+  background: transparent;
+  color: #ffffff;
+  font-size: clamp(1.1rem, 1.7vw, 2.4rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(18, 28, 18, 0.22);
+  transition:
+    transform 0.14s ease,
+    background-color 0.14s ease,
+    box-shadow 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.menu-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: #ffffff;
+  box-shadow: 0 10px 22px rgba(18, 28, 18, 0.28);
+  transform: translateZ(8px) scale(1.02);
+}
+
+.menu-btn:active {
+  transform: translateZ(2px) scale(0.99);
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 3px 8px rgba(18, 28, 18, 0.22);
+}
+
+.menu-btn:focus-visible {
+  outline: 3px solid #f5d782;
+  outline-offset: 3px;
+}
+
+.menu-btn--primary {
+  background: transparent;
+  border-color: #ffffff;
+}
+
+.menu-btn--primary:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.menu-btn--exit:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.menu-btn--small {
+  width: 170px;
+  height: 46px;
+  font-size: 1rem;
+  border-radius: 12px;
+  border-color: var(--btn-border);
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  text-shadow: none;
+}
+
+.menu-btn--small:hover {
+  background: var(--btn-bg-hover);
+  border-color: rgba(112, 84, 52, 0.85);
+}
+
+/* Модальное окно настроек */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(18, 24, 18, 0.55);
+  backdrop-filter: blur(4px);
+}
+
+.modal-card {
+  position: relative;
+  z-index: 1;
+  width: min(420px, 90vw);
+  background: #fbf5e4;
+  border: 2px solid rgba(112, 84, 52, 0.65);
+  border-radius: 20px;
+  padding: 28px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
+  color: var(--btn-text);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.modal-title {
+  font-size: 1.5rem;
+  text-align: center;
+}
+
+.setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.setting-row--inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.setting-label {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.setting-slider {
+  width: 100%;
+  accent-color: #5b7b59;
+  cursor: pointer;
+}
+
+.setting-checkbox {
+  width: 20px;
+  height: 20px;
+  accent-color: #5b7b59;
+  cursor: pointer;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+}
